@@ -782,10 +782,12 @@ def _run_lono_cv(
     if holdout_episodes:
         resolved_holdout = apply_regime_rpm_imputation(holdout_episodes, full_rpm_means)
         if model_type == "1-node":
-            assert isinstance(full_params, OneNodeParams)
+            if not isinstance(full_params, OneNodeParams):
+                raise ThermalSafetyError("1-node fit must yield OneNodeParams")
             ext_preds = predict_episodes_one_node(resolved_holdout, full_params, dt_step=dt_eval)
         else:
-            assert isinstance(full_params, TwoNodeParams)
+            if not isinstance(full_params, TwoNodeParams):
+                raise ThermalSafetyError("2-node fit must yield TwoNodeParams")
             ext_preds = predict_episodes_two_node(resolved_holdout, full_params, dt_step=dt_eval)
         ext_metrics = compute_error_metrics([p.residual_c for p in ext_preds])
 
@@ -826,8 +828,8 @@ def run_full_calibration_and_lono_cv(
         dt_opt=dt_opt,
         dt_eval=dt_eval,
     )
-    assert isinstance(params_1, OneNodeParams)
-    assert isinstance(params_2, TwoNodeParams)
+    if not isinstance(params_1, OneNodeParams) or not isinstance(params_2, TwoNodeParams):
+        raise ThermalSafetyError("LONO CV returned parameters of the wrong model type")
 
     imp = res_1.lono_overall_metrics.rmse_c - res_2.lono_overall_metrics.rmse_c
     pct = 100.0 * imp / max(res_1.lono_overall_metrics.rmse_c, 1e-9)

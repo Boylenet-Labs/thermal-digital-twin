@@ -39,6 +39,9 @@ PYTHONPATH=src python3 -m qbm_thermal_twin extract \
 # thermal hysteresis comparison suite (strict JSON output; zero live mutations)
 PYTHONPATH=src python3 -m qbm_thermal_twin cadence-sim
 
+# Run the offline predictive admission & progressive recovery demo (strict JSON output)
+PYTHONPATH=src python3 -m qbm_thermal_twin admission-sim
+
 # Verify hermetic unit tests, type checks, and linter without leaving cache artifacts
 mypy --strict --no-incremental --cache-dir=/dev/null src/ tests/
 ruff check --no-cache .
@@ -51,6 +54,32 @@ PYTHONDONTWRITEBYTECODE=1 pytest -p no:cacheprovider -q
 
 - **Why `60 s` cadence eliminates false-positive stale-telemetry trips:** Under back-to-back `68 s` slow-poll timeout faults (`2x 68 s`, healthy poll `4 s`), `120 s` cadence reaches `240.0 s` staleness (unmitigated peak `364.0 s`) and false-trips `STALE_TELEMETRY_ABORT` while all hosts remain thermally healthy (`< 70 °C`), whereas `60 s` cadence recovers at `200.0 s` peak telemetry age (`40.0 s` headroom below the immutable `240.0 s` ceiling) and completes `24 -> 28 -> 32` safely.
 - **Immutable Safety Invariants Preserved:** `FRESHNESS_ABORT_CEILING_S = 240.0 s` (`3x 68 s` consecutive timeouts or collector outage still aborts at exactly `240.0 s`) and `HARD_STOP_CEILING_C = 85.0 °C` (severe overload latches `THERMAL_85C_ABORT` to `C = 0`). Both ceilings reject weakening fail-closed and are `python3 -O` safe.
+
+## Predictive Thermal Admission & Progressive Recovery (`admission_guard`)
+
+`qbm_thermal_twin.admission_guard` turns calibrated per-host RC parameters and caller-supplied telemetry into advisory concurrency caps (`0..max_slots`). It is a pure function with no sensor or actuator I/O (`simulation_only = True`, `live_actuator_writes = 0`).
+
+```python
+from qbm_thermal_twin import HostTelemetry, HostThermalProfile, plan_progressive_recovery
+
+profiles = [HostThermalProfile("host-a"), HostThermalProfile("host-b", max_slots=2)]
+telemetry = [HostTelemetry("host-a", age_s=4.0, t_die_c=45.0, t_chassis_c=43.0,
+                           t_amb_c=24.0, rpm=5600.0)]
+plan = plan_progressive_recovery(profiles, telemetry, now_s=1000.0)
+plan.concurrency_caps()  # {'host-a': 0, 'host-b': 0}: host-a must soak, host-b has no data
+# Next cycle: pass states=tuple(plan.next_states().values()) with newer samples.
+```
+
+| Gate | Rule (defaults) | Result |
+|---|---|---|
+| Telemetry freshness | missing, non-finite, `rpm <= 0` or `rpm > 30,000`, age `< 0` or `> 90 s`, or a clock moving backwards | `ADMIT_ZERO` / `HOLD_STALE_TELEMETRY`, shed |
+| Observed ceiling | die or chassis `>= 80 °C` (`85 °C` minus `5 °C` margin) | `DENY_OBSERVED_CEILING`, shed |
+| Predicted ceiling | exact 2-node peak over `300 s` above `80 °C` | `DENY_PREDICTED_CEILING`; shed if current load, hold if only the `+1` step |
+| Re-arm hysteresis | die `<= 70 °C` **and** chassis `<= 65 °C` for `120 s` of sample time | step up by exactly `+1` |
+
+Recovery runs `RECONTAINED -> CANARY_1 -> STEP_2 -> STEADY` (3 or more slots); any shed goes to `COOLDOWN_SHED` (0 slots) and needs a full new soak from samples taken after it. `hard_ceiling_c` can be lowered but never raised above `85.0 °C`.
+
+**Limits:** power is modelled as `idle + slots * per_slot`, the observed fan RPM and ambient are held constant, and a plan certifies only its horizon. The chassis node is latent in the calibration (`MT-04`), so a measured chassis temperature is not a validated input for it. Outputs are advisory and grant no live clearance.
 
 ## Leak-Free 8-Fold LONO Validation Summary
 
