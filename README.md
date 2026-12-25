@@ -35,11 +35,22 @@ PYTHONPATH=src python3 -m qbm_thermal_twin extract \
   --envelope-json /path/to/operating_envelope_v1.json --host-alias-json /path/to/aliases.json \
   --output snapshot.json
 
+# Run the offline 60 s vs 120 s telemetry cadence & progressive concurrency (24 -> 28 -> 32)
+# thermal hysteresis comparison suite (strict JSON output; zero live mutations)
+PYTHONPATH=src python3 -m qbm_thermal_twin cadence-sim
+
 # Verify hermetic unit tests, type checks, and linter without leaving cache artifacts
 mypy --strict --no-incremental --cache-dir=/dev/null src/ tests/
 ruff check --no-cache .
 PYTHONDONTWRITEBYTECODE=1 pytest -p no:cacheprovider -q
 ```
+
+## 60 s vs 120 s Telemetry Cadence & Progressive Concurrency (`24 -> 28 -> 32`) Simulator
+
+`qbm_thermal_twin.cadence_hysteresis` couples the calibrated 2-node RC thermal model across an 8-host synthetic compute fleet (`qbm-01`..`qbm-08`) and 4 hypervisor rack-inlet probes (`hv-01`..`hv-04`, with `hv-01` quarantined fail-closed) to a fixed-rate non-overlapping telemetry poller and progressive concurrency hysteresis controller (`24 -> 28 -> 32`, `SIMULATED_OFFLINE_NO_LIVE_CLEARANCE`):
+
+- **Why `60 s` cadence eliminates false-positive stale-telemetry trips:** Under back-to-back `68 s` slow-poll timeout faults (`2x 68 s`, healthy poll `4 s`), `120 s` cadence reaches `240.0 s` staleness (unmitigated peak `364.0 s`) and false-trips `STALE_TELEMETRY_ABORT` while all hosts remain thermally healthy (`< 70 °C`), whereas `60 s` cadence recovers at `200.0 s` peak telemetry age (`40.0 s` headroom below the immutable `240.0 s` ceiling) and completes `24 -> 28 -> 32` safely.
+- **Immutable Safety Invariants Preserved:** `FRESHNESS_ABORT_CEILING_S = 240.0 s` (`3x 68 s` consecutive timeouts or collector outage still aborts at exactly `240.0 s`) and `HARD_STOP_CEILING_C = 85.0 °C` (severe overload latches `THERMAL_85C_ABORT` to `C = 0`). Both ceilings reject weakening fail-closed and are `python3 -O` safe.
 
 ## Leak-Free 8-Fold LONO Validation Summary
 
