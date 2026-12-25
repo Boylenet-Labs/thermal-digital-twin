@@ -8,6 +8,7 @@ import pathlib
 import sys
 from collections.abc import Sequence
 
+from .admission_guard import AdmissionGuardConfig, simulate_progressive_recovery
 from .cadence_hysteresis import compare_60s_vs_120s_cadence
 from .calibration import run_full_calibration_and_lono_cv
 from .reporting import build_json_report, render_html_report, render_markdown_memo
@@ -120,6 +121,21 @@ def _cmd_cadence_sim(args: argparse.Namespace) -> int:
             f"120s peak_age={report.cadence_120s_back_to_back_68s.peak_telemetry_age_s:.1f}s "
             f"(abort={report.cadence_120s_back_to_back_68s.abort_reason})"
         )
+    else:
+        print(payload, end="")
+    return 0
+
+
+def _cmd_admission_sim(args: argparse.Namespace) -> int:
+    config = AdmissionGuardConfig(safety_margin_c=args.safety_margin_c, horizon_s=args.horizon_s)
+    payload = dumps_strict_json(
+        simulate_progressive_recovery(cycles=args.cycles, tick_s=args.tick_s, config=config)
+    )
+    if args.output:
+        out_path = pathlib.Path(args.output)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(payload, encoding="utf-8")
+        print(f"[admission-sim] {SIMULATION_LABEL} | wrote {out_path}")
     else:
         print(payload, end="")
     return 0
@@ -247,6 +263,26 @@ def build_parser() -> argparse.ArgumentParser:
         help="Healthy telemetry poll latency [s] (default 4.0).",
     )
     p_cad.set_defaults(func=_cmd_cadence_sim)
+
+    p_adm = sub.add_parser(
+        "admission-sim",
+        help="Run the offline predictive admission and progressive recovery demo (strict JSON).",
+    )
+    p_adm.add_argument("--output", default=None, help="Output JSON path (default: stdout).")
+    p_adm.add_argument("--cycles", type=int, default=20, help="Planning cycles (default 20).")
+    p_adm.add_argument(
+        "--tick-s", type=float, default=60.0, help="Seconds between cycles (default 60.0)."
+    )
+    p_adm.add_argument(
+        "--horizon-s", type=float, default=300.0, help="Prediction horizon [s] (default 300.0)."
+    )
+    p_adm.add_argument(
+        "--safety-margin-c",
+        type=float,
+        default=5.0,
+        help="Margin below the immutable 85 C ceiling (default 5.0).",
+    )
+    p_adm.set_defaults(func=_cmd_admission_sim)
     return parser
 
 
