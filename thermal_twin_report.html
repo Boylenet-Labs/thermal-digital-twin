@@ -1,0 +1,672 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none';"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Proposal F2 — QBM1250 Lumped-Capacitance RC Thermal Digital Twin</title>
+<style>
+  :root {
+    --bg: #020617;
+    --panel: #0f172a;
+    --border: #1e293b;
+    --text: #e2e8f0;
+    --muted: #94a3b8;
+    --accent: #38bdf8;
+    --warn: #fbbf24;
+    --danger: #f87171;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 24px; background: var(--bg); color: var(--text);
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    line-height: 1.5;
+  }
+  .wrap { max-width: 1180px; margin: 0 auto; }
+  .banner {
+    background: #451a03; border: 1.5px solid #f59e0b; color: #fef3c7;
+    padding: 12px 16px; border-radius: 10px; margin-bottom: 20px; font-size: 13px;
+  }
+  .banner strong { color: #fbbf24; }
+  h1 { margin: 0 0 6px; font-size: 24px; color: #f8fafc; }
+  h2 {
+    margin: 28px 0 12px; font-size: 18px; color: #f8fafc;
+    border-bottom: 1px solid var(--border); padding-bottom: 6px;
+  }
+  .sub { color: var(--muted); font-size: 13px; margin-bottom: 18px; }
+  .kpi-grid {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    gap: 12px; margin-bottom: 20px;
+  }
+  .kpi {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 14px;
+  }
+  .kpi .k-lbl {
+    font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em;
+  }
+  .kpi .k-val { font-size: 22px; font-weight: 700; color: #f8fafc; margin-top: 4px; }
+  .kpi .k-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+    padding: 16px; margin-bottom: 18px; overflow-x: auto;
+  }
+  .legend {
+    display: flex; flex-wrap: wrap; gap: 10px 18px;
+    margin-top: 10px; font-size: 12px; color: #cbd5e1;
+  }
+  .leg-item { display: inline-flex; align-items: center; gap: 6px; }
+  .leg-swatch { display: inline-block; width: 20px; height: 0; }
+  .leg-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  th, td { padding: 8px 9px; border-bottom: 1px solid var(--border); text-align: left; }
+  th { color: #94a3b8; font-weight: 600; background: #0b1220; }
+  tr.row-breach td { background: rgba(127, 29, 29, 0.22); }
+  tr.row-warn td { background: rgba(120, 53, 15, 0.25); }
+  tr.row-nobreach td { background: rgba(20, 83, 45, 0.10); }
+  code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11.5px; color: #cbd5e1;
+  }
+  .badge-sim {
+    display: inline-block; padding: 2px 6px; border-radius: 4px; font-size: 10px;
+    font-family: ui-monospace, monospace; background: #451a03;
+    color: #fde68a; border: 1px solid #b45309;
+  }
+  .muted { color: var(--muted); font-style: italic; }
+  .footer { margin-top: 28px; color: var(--muted); font-size: 12px; text-align: center; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="banner">
+    <strong>SIMULATED_OFFLINE_NO_LIVE_CLEARANCE</strong> &mdash;
+    Strictly offline pure-stdlib numerical simulation (<code>live_clearance_granted=false</code>,
+    <code>electrical_clearance=NOT_GRANTED</code>,
+    <code>live_mutations=0</code>).
+    Immutable hardware thermal stop ceiling: <strong>85.0°C</strong>
+    (NEVER weakened). Zero external network assets loaded (strict CSP).
+  </div>
+
+  <h1>Proposal F2: QBM1250 Lumped-Capacitance RC Thermal Digital Twin</h1>
+  <div class="sub">
+    Generated UTC: <code>2026-12-25T07:15:49Z</code> | Real Telemetry Dataset:
+    <code>n=267</code> measured observations across 8 QBM1250 hosts +
+    <code>n=63</code> external <code>F1</code> holdout (<code>node5</code>,
+    also in calibration) |
+    2-Node RC (<code>C_die=4.04 J/K</code>, <code>C_ch=1002.5 J/K</code>,
+    <code>R_dc=0.622 K/W</code>, <code>alpha=0.961</code>)
+  </div>
+
+  <div class="kpi-grid">
+    <div class="kpi">
+      <div class="k-lbl">2-Node 8-Fold LONO RMSE</div>
+      <div class="k-val" style="color:#4ade80">4.044°C</div>
+      <div class="k-sub">MAE 3.277°C | Max 11.08°C</div>
+    </div>
+    <div class="kpi">
+      <div class="k-lbl">2-Node vs 1-Node Gain</div>
+      <div class="k-val" style="color:#38bdf8">-46.2%</div>
+      <div class="k-sub">1-Node LONO RMSE: 7.512°C</div>
+    </div>
+    <div class="kpi">
+      <div class="k-lbl">LONO 95% Prediction Interval</div>
+      <div class="k-val">±7.88°C</div>
+      <div class="k-sub">
+        Signed: [-8.27, +7.47]°C
+      </div>
+    </div>
+    <div class="kpi">
+      <div class="k-lbl">Real 05:22:32Z Trip Peak</div>
+      <div class="k-val" style="color:#f87171">90.0°C</div>
+      <div class="k-sub">bm-qbm01 90°C, qbm02 86°C, node17 85°C</div>
+    </div>
+  </div>
+
+  <h2>1. Simulated Thermal Trajectories (SIMULATED_OFFLINE_NO_LIVE_CLEARANCE)</h2>
+  <div class="card">
+    <svg viewBox="0 0 960 420" width="100%" role="img" aria-label="Simulated Thermal Trajectories">
+<rect x="0" y="0" width="960" height="420" rx="10" fill="#0f172a"/>
+<text x="68" y="26" fill="#f8fafc" font-size="14" font-weight="700" font-family="ui-sans-serif, system-ui, sans-serif">Thermal Trajectories: Locked pwm1=128 (1,680 RPM) vs Auto-EC + Stagger + Predictive Gate</text>
+<text x="932" y="26" text-anchor="end" fill="#fbbf24" font-size="11" font-weight="700" font-family="ui-monospace, monospace">SIMULATED_OFFLINE_NO_LIVE_CLEARANCE</text>
+<line x1="68" y1="364.0" x2="932" y2="364.0" stroke="#1e293b" stroke-width="1"/>
+<text x="60" y="368.0" text-anchor="end" fill="#94a3b8" font-size="11" font-family="ui-monospace, monospace">40°C</text>
+<line x1="68" y1="311.3" x2="932" y2="311.3" stroke="#1e293b" stroke-width="1"/>
+<text x="60" y="315.3" text-anchor="end" fill="#94a3b8" font-size="11" font-family="ui-monospace, monospace">50°C</text>
+<line x1="68" y1="258.7" x2="932" y2="258.7" stroke="#1e293b" stroke-width="1"/>
+<text x="60" y="262.7" text-anchor="end" fill="#94a3b8" font-size="11" font-family="ui-monospace, monospace">60°C</text>
+<line x1="68" y1="206.0" x2="932" y2="206.0" stroke="#1e293b" stroke-width="1"/>
+<text x="60" y="210.0" text-anchor="end" fill="#94a3b8" font-size="11" font-family="ui-monospace, monospace">70°C</text>
+<line x1="68" y1="153.3" x2="932" y2="153.3" stroke="#1e293b" stroke-width="1"/>
+<text x="60" y="157.3" text-anchor="end" fill="#94a3b8" font-size="11" font-family="ui-monospace, monospace">80°C</text>
+<line x1="68" y1="100.7" x2="932" y2="100.7" stroke="#1e293b" stroke-width="1"/>
+<text x="60" y="104.7" text-anchor="end" fill="#94a3b8" font-size="11" font-family="ui-monospace, monospace">90°C</text>
+<line x1="68" y1="48.0" x2="932" y2="48.0" stroke="#1e293b" stroke-width="1"/>
+<text x="60" y="52.0" text-anchor="end" fill="#94a3b8" font-size="11" font-family="ui-monospace, monospace">100°C</text>
+<line x1="68.0" y1="48" x2="68.0" y2="364" stroke="#1e293b" stroke-width="1"/>
+<text x="68.0" y="382" text-anchor="middle" fill="#94a3b8" font-size="11" font-family="ui-monospace, monospace">0s</text>
+<line x1="212.0" y1="48" x2="212.0" y2="364" stroke="#1e293b" stroke-width="1"/>
+<text x="212.0" y="382" text-anchor="middle" fill="#94a3b8" font-size="11" font-family="ui-monospace, monospace">30s</text>
+<line x1="356.0" y1="48" x2="356.0" y2="364" stroke="#1e293b" stroke-width="1"/>
+<text x="356.0" y="382" text-anchor="middle" fill="#94a3b8" font-size="11" font-family="ui-monospace, monospace">60s</text>
+<line x1="500.0" y1="48" x2="500.0" y2="364" stroke="#1e293b" stroke-width="1"/>
+<text x="500.0" y="382" text-anchor="middle" fill="#94a3b8" font-size="11" font-family="ui-monospace, monospace">90s</text>
+<line x1="644.0" y1="48" x2="644.0" y2="364" stroke="#1e293b" stroke-width="1"/>
+<text x="644.0" y="382" text-anchor="middle" fill="#94a3b8" font-size="11" font-family="ui-monospace, monospace">120s</text>
+<line x1="788.0" y1="48" x2="788.0" y2="364" stroke="#1e293b" stroke-width="1"/>
+<text x="788.0" y="382" text-anchor="middle" fill="#94a3b8" font-size="11" font-family="ui-monospace, monospace">150s</text>
+<line x1="932.0" y1="48" x2="932.0" y2="364" stroke="#1e293b" stroke-width="1"/>
+<text x="932.0" y="382" text-anchor="middle" fill="#94a3b8" font-size="11" font-family="ui-monospace, monospace">180s</text>
+<line x1="68" y1="127.0" x2="932" y2="127.0" stroke="#ef4444" stroke-width="1.3" stroke-dasharray="5,4" opacity="0.85"/>
+<text x="928" y="123.0" text-anchor="end" fill="#ef4444" font-size="10" font-weight="600" font-family="ui-monospace, monospace">85°C IMMUTABLE HARD STOP</text>
+<line x1="68" y1="142.8" x2="932" y2="142.8" stroke="#f59e0b" stroke-width="1.3" stroke-dasharray="5,4" opacity="0.85"/>
+<text x="928" y="138.8" text-anchor="end" fill="#f59e0b" font-size="10" font-weight="600" font-family="ui-monospace, monospace">82°C Throttle</text>
+<line x1="68" y1="179.7" x2="932" y2="179.7" stroke="#fde047" stroke-width="1.3" stroke-dasharray="5,4" opacity="0.85"/>
+<text x="928" y="175.7" text-anchor="end" fill="#fde047" font-size="10" font-weight="600" font-family="ui-monospace, monospace">75°C Admit Cap</text>
+<text x="500.0" y="212.0" text-anchor="middle" fill="#334155" font-size="18" font-weight="700" opacity="0.35" font-family="ui-monospace, monospace">SIMULATED_OFFLINE_NO_LIVE_CLEARANCE</text>
+<polyline fill="none" stroke="#ef4444" stroke-width="2.6" points="68.0,259.7 72.8,258.2 77.6,254.3 82.4,249.0 87.2,242.8 92.0,236.0 96.8,228.8 101.6,221.4 106.4,213.8 111.2,206.1 116.0,198.4 120.8,190.6 125.6,182.8 130.4,174.9 135.2,166.9 140.0,158.9 144.8,150.8 149.6,142.7 154.4,134.5 159.2,126.4 164.0,118.2 168.8,110.0 173.6,101.8 178.4,93.6 183.2,85.3 188.0,80.1 192.8,79.4 197.6,81.6 202.4,85.6 207.2,90.7 212.0,96.5 216.8,102.7 221.6,109.3 226.4,116.0 231.2,122.9 236.0,129.8 240.8,136.8 245.6,143.6 250.4,149.9 255.2,156.1 260.0,162.0 264.8,167.9 269.6,173.7 274.4,179.5 279.2,185.2 284.0,191.0 288.8,196.8 293.6,202.5 298.4,208.3 303.2,213.4 308.0,217.4 312.8,220.8 317.6,223.8 322.4,226.6 327.2,229.2 332.0,231.7 336.8,234.2 341.6,236.6 346.4,239.0 351.2,241.3 356.0,243.7 360.8,247.0 365.6,249.2 370.4,250.5 375.2,251.4 380.0,251.9 384.8,252.3 389.6,252.5 394.4,252.6 399.2,252.7 404.0,252.8 408.8,252.8 413.6,252.8 418.4,252.8 423.2,252.8 428.0,252.9 432.8,252.9 437.6,252.9 442.4,252.9 447.2,252.9 452.0,252.9 456.8,252.9 461.6,252.9 466.4,252.9 471.2,252.9 476.0,252.9 480.8,252.9 485.6,252.9 490.4,252.9 495.2,252.9 500.0,252.9"/>
+<polyline fill="none" stroke="#f97316" stroke-width="2.3" points="68.0,259.7 72.8,245.2 77.6,236.0 82.4,230.2 87.2,226.6 92.0,224.3 96.8,222.8 101.6,219.4 106.4,212.8 111.2,204.1 116.0,194.2 120.8,183.4 125.6,172.1 130.4,160.4 135.2,148.5 140.0,136.5 144.8,124.4 149.6,112.3 154.4,100.0 159.2,90.8 164.0,86.0 168.8,84.0 173.6,83.8 178.4,84.7 183.2,86.3 188.0,88.4 192.8,90.7 197.6,93.2 202.4,95.8 207.2,98.5 212.0,101.2 216.8,104.4 221.6,108.1 226.4,112.1 231.2,116.4 236.0,120.9 240.8,125.4 245.6,130.0 250.4,134.7 255.2,139.4 260.0,144.0 264.8,148.8 269.6,153.5 274.4,157.0 279.2,158.8 284.0,159.5 288.8,159.5 293.6,159.0 298.4,158.3 303.2,157.4 308.0,156.4 312.8,155.3 317.6,154.2 322.4,153.1 327.2,151.9 332.0,151.1 336.8,151.0 341.6,151.3 346.4,151.9 351.2,152.6 356.0,153.4 360.8,154.3 365.6,155.2 370.4,156.2 375.2,157.1 380.0,158.1 384.8,159.1 389.6,159.6 394.4,159.4 399.2,158.7 404.0,157.8 408.8,156.6 413.6,155.4 418.4,154.1 423.2,152.7 428.0,151.3 432.8,149.9 437.6,148.5 442.4,147.1 447.2,146.7 452.0,147.8 456.8,149.9 461.6,152.6 466.4,155.7 471.2,159.0 476.0,162.5 480.8,166.1 485.6,169.8 490.4,173.5 495.2,177.2 500.0,180.9 504.8,184.3 509.6,187.1 514.4,189.6 519.2,191.9 524.0,194.0 528.8,196.1 533.6,198.1 538.4,200.1 543.2,202.0 548.0,204.0 552.8,205.9 557.6,207.8 562.4,209.7 567.2,211.4 572.0,212.9 576.8,214.5 581.6,216.0 586.4,217.5 591.2,218.9 596.0,220.4 600.8,221.8 605.6,223.3 610.4,224.7 615.2,226.2 620.0,227.3 624.8,228.0 629.6,228.5 634.4,228.8 639.2,228.9 644.0,229.0 648.8,234.8 653.6,238.9 658.4,241.4 663.2,243.0 668.0,244.0 672.8,244.6 677.6,245.0 682.4,245.3 687.2,245.5 692.0,245.6 696.8,245.6 701.6,245.7 706.4,245.7 711.2,245.7 716.0,245.7 720.8,245.7 725.6,245.8 730.4,245.8 735.2,245.8 740.0,245.8 744.8,245.8 749.6,245.8 754.4,245.8 759.2,245.8 764.0,245.8 768.8,245.8 773.6,245.8 778.4,245.8 783.2,245.8 788.0,245.8"/>
+<polyline fill="none" stroke="#eab308" stroke-width="2.0" stroke-dasharray="6,3" points="68.0,259.7 72.8,256.6 77.6,254.7 82.4,253.4 87.2,252.6 92.0,252.2 96.8,251.8 101.6,251.6 106.4,251.5 111.2,249.7 116.0,245.3 120.8,239.4 125.6,232.4 130.4,224.8 135.2,216.7 140.0,208.4 144.8,200.0 149.6,191.4 154.4,182.8 159.2,174.1 164.0,165.4 168.8,158.8 173.6,155.4 178.4,154.0 183.2,153.8 188.0,154.5 192.8,155.7 197.6,157.2 202.4,158.8 207.2,160.7 212.0,162.5 216.8,164.5 221.6,166.5 226.4,168.0 231.2,169.0 236.0,169.5 240.8,169.8 245.6,170.0 250.4,170.0 255.2,170.0 260.0,170.0 264.8,169.9 269.6,169.8 274.4,169.7 279.2,169.6 284.0,170.2 288.8,171.9 293.6,174.2 298.4,177.0 303.2,180.0 308.0,183.3 312.8,186.6 317.6,190.0 322.4,193.4 327.2,196.9 332.0,200.4 336.8,203.9 341.6,206.9 346.4,209.3 351.2,211.2 356.0,212.8 360.8,214.2 365.6,215.5 370.4,216.8 375.2,218.0 380.0,219.2 384.8,220.4 389.6,221.6 394.4,222.7 399.2,223.0 404.0,222.1 408.8,220.4 413.6,218.2 418.4,215.6 423.2,212.9 428.0,210.0 432.8,207.1 437.6,204.1 442.4,201.0 447.2,198.0 452.0,194.9 456.8,192.7 461.6,191.8 466.4,191.7 471.2,192.1 476.0,192.9 480.8,193.9 485.6,195.0 490.4,196.2 495.2,197.4 500.0,198.7 504.8,200.0 509.6,201.3 514.4,202.1 519.2,202.1 524.0,201.6 528.8,200.8 533.6,199.9 538.4,198.8 543.2,197.6 548.0,196.4 552.8,195.1 557.6,193.8 562.4,192.6 567.2,191.3 572.0,190.4 576.8,190.1 581.6,190.1 586.4,190.4 591.2,190.9 596.0,191.5 600.8,192.1 605.6,192.7 610.4,193.4 615.2,194.1 620.0,194.8 624.8,195.5 629.6,196.9 634.4,199.1 639.2,201.9 644.0,205.0 648.8,208.4 653.6,211.9 658.4,215.5 663.2,219.1 668.0,222.8 672.8,226.6 677.6,230.3 682.4,234.1 687.2,237.1 692.0,239.1 696.8,240.4 701.6,241.3 706.4,241.9 711.2,242.4 716.0,242.8 720.8,243.1 725.6,243.3 730.4,243.6 735.2,243.8 740.0,244.0 744.8,244.1 749.6,244.2 754.4,244.2 759.2,244.1 764.0,244.1 768.8,244.0 773.6,244.0 778.4,243.9 783.2,243.8 788.0,243.7 792.8,243.7 797.6,243.6 802.4,243.6 807.2,243.7 812.0,244.0 816.8,244.2 821.6,244.6 826.4,244.9 831.2,245.2 836.0,245.6 840.8,246.0 845.6,246.3 850.4,246.7 855.2,247.1 860.0,247.4 864.8,247.6 869.6,247.7 874.4,247.8 879.2,247.8 884.0,247.8 888.8,248.5 893.6,249.0 898.4,249.3 903.2,249.5 908.0,249.6 912.8,249.7 917.6,249.7 922.4,249.8 927.2,249.8 932.0,249.8"/>
+<polyline fill="none" stroke="#38bdf8" stroke-width="2.1" stroke-dasharray="4,3" points="68.0,259.7 72.8,245.3 77.6,236.6 82.4,231.6 87.2,228.8 92.0,227.5 96.8,227.0 101.6,224.5 106.4,218.8 111.2,211.1 116.0,202.2 120.8,192.7 125.6,182.8 130.4,172.8 135.2,162.7 140.0,152.5 144.8,142.2 149.6,131.8 154.4,121.2 159.2,113.5 164.0,110.0 168.8,109.1 173.6,109.7 178.4,111.2 183.2,113.3 188.0,115.6 192.8,118.1 197.6,120.7 202.4,123.4 207.2,126.1 212.0,128.8 216.8,131.8 221.6,135.4 226.4,139.3 231.2,143.4 236.0,147.6 240.8,151.9 245.6,156.2 250.4,160.6 255.2,165.0 260.0,169.4 264.8,173.8 269.6,178.1 274.4,181.3 279.2,182.8 284.0,183.2 288.8,183.0 293.6,182.4 298.4,181.6 303.2,180.6 308.0,179.6 312.8,178.6 317.6,177.6 322.4,176.5 327.2,175.5 332.0,174.9 336.8,175.0 341.6,175.4 346.4,176.0 351.2,176.8 356.0,177.6 360.8,178.5 365.6,179.4 370.4,180.3 375.2,181.2 380.0,182.1 384.8,182.9 389.6,183.3 394.4,183.0 399.2,182.3 404.0,181.4 408.8,180.3 413.6,179.1 418.4,177.9 423.2,176.7 428.0,175.5 432.8,174.3 437.6,173.0 442.4,171.8 447.2,171.6 452.0,172.9 456.8,175.1 461.6,177.8 466.4,180.8 471.2,183.9 476.0,187.1 480.8,190.4 485.6,193.6 490.4,196.9 495.2,200.1 500.0,203.3 504.8,206.2 509.6,208.5 514.4,210.4 519.2,212.1 524.0,213.8 528.8,215.3 533.6,216.9 538.4,218.4 543.2,219.9 548.0,221.4 552.8,223.0 557.6,224.5 562.4,225.9 567.2,227.2 572.0,228.5 576.8,229.6 581.6,230.8 586.4,232.0 591.2,233.1 596.0,234.2 600.8,235.4 605.6,236.5 610.4,237.7 615.2,238.9 620.0,239.8 624.8,240.2 629.6,240.4 634.4,240.5 639.2,240.4 644.0,240.4 648.8,246.0 653.6,249.7 658.4,251.9 663.2,253.2 668.0,253.8 672.8,254.1 677.6,254.2 682.4,254.2 687.2,254.1 692.0,254.0 696.8,253.8 701.6,253.7 706.4,253.6 711.2,253.5 716.0,253.5 720.8,253.4 725.6,253.4 730.4,253.3 735.2,253.3 740.0,253.3 744.8,253.2 749.6,253.2 754.4,253.2 759.2,253.2 764.0,253.2 768.8,253.2 773.6,253.2 778.4,253.2 783.2,253.2 788.0,253.2"/>
+<polyline fill="none" stroke="#22c55e" stroke-width="2.6" points="68.0,259.7 72.8,252.5 77.6,248.3 82.4,245.8 87.2,244.6 92.0,244.0 96.8,243.8 101.6,242.7 106.4,239.9 111.2,236.0 116.0,231.6 120.8,226.8 125.6,221.9 130.4,216.8 135.2,211.8 140.0,205.9 144.8,206.4 149.6,205.5 154.4,203.7 159.2,202.3 164.0,202.0 168.8,202.3 173.6,202.1 178.4,201.1 183.2,199.4 188.0,197.4 192.8,195.2 197.6,192.8 202.4,190.4 207.2,203.4 212.0,210.7 216.8,214.5 221.6,216.3 226.4,216.7 231.2,217.0 236.0,217.5 240.8,218.2 245.6,219.1 250.4,220.0 255.2,221.0 260.0,200.0 264.8,195.7 269.6,194.2 274.4,193.9 279.2,194.1 284.0,194.6 288.8,195.2 293.6,196.1 298.4,197.2 303.2,198.2 308.0,199.3 312.8,200.4 317.6,201.5 322.4,202.6 327.2,203.6 332.0,204.8 336.8,206.2 341.6,200.9 346.4,192.7 351.2,187.8 356.0,184.9 360.8,183.3 365.6,182.4 370.4,182.0 375.2,181.8 380.0,181.7 384.8,181.7 389.6,181.6 394.4,181.0 399.2,192.6 404.0,199.4 408.8,203.4 413.6,205.6 418.4,206.8 423.2,207.4 428.0,207.5 432.8,207.5 437.6,207.4 442.4,207.2 447.2,207.3 452.0,207.9 456.8,197.0 461.6,191.1 466.4,188.0 471.2,186.7 476.0,186.5 480.8,186.9 485.6,187.7 490.4,188.6 495.2,189.7 500.0,190.8 504.8,191.7 509.6,192.4 514.4,192.9 519.2,193.8 524.0,195.3 528.8,197.3 533.6,199.5 538.4,201.8 543.2,204.2 548.0,206.6 552.8,209.0 557.6,211.4 562.4,213.8 567.2,216.1 572.0,218.3 576.8,220.3 581.6,222.1 586.4,223.6 591.2,225.1 596.0,226.5 600.8,227.8 605.6,229.2 610.4,230.5 615.2,231.9 620.0,233.0 624.8,234.0 629.6,234.9 634.4,235.7 639.2,236.3 644.0,236.9 648.8,240.3 653.6,242.7 658.4,244.4 663.2,245.6 668.0,246.5 672.8,247.2 677.6,247.8 682.4,248.4 687.2,248.9 692.0,249.3 696.8,249.5 701.6,249.5 706.4,249.5 711.2,249.4 716.0,249.3 720.8,252.1 725.6,254.0 730.4,255.1 735.2,255.7 740.0,256.0 744.8,256.1 749.6,256.1 754.4,256.1 759.2,256.1 764.0,256.0 768.8,255.9 773.6,255.9 778.4,255.8 783.2,255.8 788.0,255.7 792.8,255.7 797.6,255.7 802.4,255.7 807.2,255.6 812.0,255.6 816.8,255.6 821.6,255.6 826.4,255.6 831.2,255.6 836.0,255.6 840.8,255.6 845.6,255.6 850.4,255.6 855.2,255.6 860.0,255.6"/>
+<polyline fill="none" stroke="#10b981" stroke-width="2.2" stroke-dasharray="8,3" points="68.0,259.7 72.8,252.5 77.6,248.3 82.4,245.8 87.2,244.6 92.0,244.0 96.8,243.8 101.6,242.7 106.4,239.9 111.2,236.0 116.0,231.6 120.8,226.8 125.6,221.9 130.4,216.8 135.2,211.8 140.0,206.7 144.8,201.6 149.6,196.6 154.4,191.6 159.2,188.1 164.0,186.8 168.8,186.8 173.6,187.6 178.4,188.7 183.2,190.1 188.0,191.5 192.8,193.0 197.6,194.4 202.4,195.9 207.2,197.2 212.0,197.8 216.8,192.5 221.6,190.2 226.4,189.6 231.2,190.2 236.0,191.5 240.8,193.1 245.6,193.8 250.4,192.9 255.2,190.9 260.0,188.5 264.8,185.6 269.6,189.8 274.4,196.5 279.2,199.0 284.0,198.8 288.8,197.1 293.6,194.4 298.4,191.2 303.2,203.9 308.0,211.6 312.8,202.0 317.6,195.6 322.4,191.9 327.2,190.0 332.0,189.2 336.8,189.2 341.6,189.7 346.4,190.5 351.2,191.5 356.0,192.6 360.8,193.8 365.6,195.2 370.4,196.8 375.2,198.3 380.0,199.9 384.8,201.5 389.6,203.0 394.4,204.2 399.2,205.3 404.0,206.3 408.8,207.2 413.6,201.4 418.4,199.4 423.2,203.1 428.0,205.0 432.8,205.8 437.6,206.0 442.4,205.8 447.2,205.6 452.0,205.8 456.8,206.2 461.6,206.8 466.4,207.4 471.2,201.4 476.0,193.4 480.8,189.4 485.6,188.0 490.4,188.2 495.2,189.3 500.0,190.9 504.8,192.7 509.6,194.3 514.4,195.8 519.2,197.2 524.0,198.7 528.8,200.0 533.6,201.1 538.4,201.8 543.2,202.3 548.0,202.7 552.8,202.9 557.6,203.2 562.4,203.3 567.2,203.4 572.0,203.4 576.8,203.4 581.6,203.4 586.4,203.4 591.2,203.9 596.0,205.1 600.8,206.8 605.6,208.8 610.4,210.8 615.2,213.0 620.0,215.1 624.8,216.9 629.6,218.7 634.4,220.3 639.2,222.0 644.0,223.5 648.8,227.8 653.6,230.8 658.4,232.8 663.2,234.3 668.0,235.5 672.8,236.4 677.6,237.2 682.4,238.0 687.2,238.7 692.0,239.4 696.8,240.1 701.6,240.8 706.4,241.5 711.2,242.1 716.0,242.7 720.8,243.2 725.6,243.8 730.4,244.3 735.2,244.9 740.0,245.4 744.8,246.0 749.6,246.6 754.4,247.2 759.2,247.7 764.0,248.2 768.8,248.4 773.6,248.5 778.4,248.5 783.2,248.5 788.0,248.4 792.8,251.2 797.6,253.1 802.4,254.2 807.2,254.9 812.0,255.2 816.8,255.3 821.6,255.4 826.4,255.4 831.2,255.3 836.0,255.3 840.8,255.2 845.6,255.1 850.4,255.1 855.2,255.0 860.0,255.0 864.8,255.0 869.6,255.0 874.4,254.9 879.2,254.9 884.0,254.9 888.8,254.9 893.6,254.9 898.4,254.9 903.2,254.9 908.0,254.9 912.8,254.9 917.6,254.9 922.4,254.9 927.2,254.9 932.0,254.9"/>
+<polyline fill="none" stroke="#a78bfa" stroke-width="1.9" stroke-dasharray="2,3" points="68.0,331.1 72.8,316.9 77.6,308.4 82.4,303.3 87.2,300.2 92.0,298.3 96.8,297.1 101.6,294.1 106.4,287.8 111.2,279.7 116.0,270.4 120.8,260.4 125.6,250.0 130.4,239.3 135.2,228.5 140.0,217.6 144.8,206.6 149.6,195.5 154.4,184.5 159.2,176.3 164.0,172.5 168.8,171.2 173.6,171.4 178.4,172.6 183.2,174.3 188.0,176.3 192.8,178.6 197.6,181.0 202.4,183.4 207.2,185.9 212.0,188.4 216.8,191.4 221.6,194.8 226.4,198.6 231.2,202.5 236.0,206.6 240.8,210.8 245.6,215.0 250.4,219.2 255.2,223.5 260.0,227.8 264.8,232.1 269.6,236.4 274.4,239.5 279.2,241.0 284.0,241.4 288.8,241.2 293.6,240.7 298.4,240.0 303.2,239.1 308.0,238.1 312.8,237.1 317.6,236.1 322.4,235.1 327.2,234.0 332.0,233.4 336.8,233.3 341.6,233.7 346.4,234.3 351.2,235.0 356.0,235.8 360.8,236.6 365.6,237.5 370.4,238.3 375.2,239.2 380.0,240.1 384.8,241.1 389.6,241.5 394.4,241.2 399.2,240.6 404.0,239.7 408.8,238.6 413.6,237.4 418.4,236.2 423.2,235.0 428.0,233.7 432.8,232.5 437.6,231.2 442.4,229.9 447.2,229.6 452.0,230.8 456.8,232.9 461.6,235.5 466.4,238.4 471.2,241.5 476.0,244.8 480.8,248.1 485.6,251.4 490.4,254.8 495.2,258.2 500.0,261.6 504.8,264.7 509.6,267.2 514.4,269.4 519.2,271.4 524.0,273.3 528.8,275.2 533.6,277.0 538.4,278.7 543.2,280.5 548.0,282.3 552.8,284.0 557.6,285.8 562.4,287.4 567.2,288.9 572.0,290.4 576.8,291.7 581.6,293.1 586.4,294.4 591.2,295.7 596.0,297.1 600.8,298.4 605.6,299.7 610.4,301.0 615.2,302.3 620.0,303.4 624.8,304.0 629.6,304.3 634.4,304.5 639.2,304.7 644.0,304.7 648.8,310.4 653.6,314.1 658.4,316.4 663.2,317.8 668.0,318.6 672.8,319.1 677.6,319.4 682.4,319.5 687.2,319.7 692.0,319.7 696.8,319.8 701.6,319.8 706.4,319.8 711.2,319.8 716.0,319.8 720.8,319.8 725.6,319.8 730.4,319.9 735.2,319.9 740.0,319.9 744.8,319.9 749.6,319.9 754.4,319.9 759.2,319.9 764.0,319.9 768.8,319.9 773.6,319.9 778.4,319.9 783.2,319.9 788.0,319.9"/>
+<polyline fill="none" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="2,4" points="68.0,267.6 72.8,267.6 77.6,267.5 82.4,267.5 87.2,267.4 92.0,267.4 96.8,267.3 101.6,267.3 106.4,267.2 111.2,267.1 116.0,267.0 120.8,266.9 125.6,266.8 130.4,266.6 135.2,266.5 140.0,266.3 144.8,266.1 149.6,265.9 154.4,265.6 159.2,265.3 164.0,265.1 168.8,264.8 173.6,264.5 178.4,264.2 183.2,264.0 188.0,263.7 192.8,263.4 197.6,263.2 202.4,262.9 207.2,262.7 212.0,262.4 216.8,262.2 221.6,261.9 226.4,261.7 231.2,261.5 236.0,261.3 240.8,261.1 245.6,260.9 250.4,260.7 255.2,260.5 260.0,260.3 264.8,260.1 269.6,260.0 274.4,259.8 279.2,259.7 284.0,259.5 288.8,259.4 293.6,259.2 298.4,259.1 303.2,258.9 308.0,258.8 312.8,258.6 317.6,258.5 322.4,258.3 327.2,258.2 332.0,258.0 336.8,257.8 341.6,257.7 346.4,257.5 351.2,257.4 356.0,257.2 360.8,257.1 365.6,256.9 370.4,256.8 375.2,256.6 380.0,256.5 384.8,256.3 389.6,256.2 394.4,256.0 399.2,255.9 404.0,255.8 408.8,255.6 413.6,255.5 418.4,255.3 423.2,255.2 428.0,255.0 432.8,254.9 437.6,254.7 442.4,254.6 447.2,254.4 452.0,254.2 456.8,254.1 461.6,253.9 466.4,253.8 471.2,253.6 476.0,253.5 480.8,253.4 485.6,253.3 490.4,253.1 495.2,253.0 500.0,252.9 504.8,252.8 509.6,252.7 514.4,252.6 519.2,252.6 524.0,252.5 528.8,252.4 533.6,252.3 538.4,252.2 543.2,252.2 548.0,252.1 552.8,252.1 557.6,252.0 562.4,251.9 567.2,251.9 572.0,251.8 576.8,251.8 581.6,251.7 586.4,251.7 591.2,251.7 596.0,251.6 600.8,251.6 605.6,251.6 610.4,251.5 615.2,251.5 620.0,251.5 624.8,251.4 629.6,251.4 634.4,251.4 639.2,251.4 644.0,251.4 648.8,251.3 653.6,251.3 658.4,251.3 663.2,251.3 668.0,251.3 672.8,251.3 677.6,251.3 682.4,251.3 687.2,251.3 692.0,251.3 696.8,251.3 701.6,251.4 706.4,251.4 711.2,251.4 716.0,251.4 720.8,251.4 725.6,251.4 730.4,251.4 735.2,251.4 740.0,251.4 744.8,251.4 749.6,251.4 754.4,251.4 759.2,251.4 764.0,251.4 768.8,251.4 773.6,251.4 778.4,251.4 783.2,251.4 788.0,251.4"/>
+<rect x="68" y="48" width="864" height="316" fill="none" stroke="#475569" stroke-width="1.2"/>
+<text x="500.0" y="408" text-anchor="middle" fill="#cbd5e1" font-size="12" font-family="ui-sans-serif, system-ui, sans-serif">Elapsed Simulation Time (s) — Offline RK4 2-Node RC Model</text>
+<text x="18" y="206.0" text-anchor="middle" fill="#cbd5e1" font-size="12" transform="rotate(-90 18 206.0)" font-family="ui-sans-serif, system-ui, sans-serif">Die / Chassis Temperature (°C)</text>
+</svg><div class="legend"><span class="leg-item"><span class="leg-swatch" style="border-top: 3px solid #ef4444;"></span>Locked 1680 RPM | Q74 Burst (BREACH)</span><span class="leg-item"><span class="leg-swatch" style="border-top: 3px solid #f97316;"></span>Locked 1680 RPM | C=16 (BREACH)</span><span class="leg-item"><span class="leg-swatch" style="border-top: 3px dashed #eab308;"></span>Locked 1680 RPM | C=8</span><span class="leg-item"><span class="leg-swatch" style="border-top: 3px dashed #38bdf8;"></span>Auto-EC (1680-4500) | C=16</span><span class="leg-item"><span class="leg-swatch" style="border-top: 3px solid #22c55e;"></span>Auto-EC + +15s Stagger + Gate (75/82/85C) | C=16</span><span class="leg-item"><span class="leg-swatch" style="border-top: 3px dashed #10b981;"></span>Auto-EC + +30s Stagger + Gate (75/82/85C) | C=16</span><span class="leg-item"><span class="leg-swatch" style="border-top: 3px dashed #a78bfa;"></span>Ref Locked 5600 RPM | C=16</span><span class="leg-item"><span class="leg-swatch" style="border-top: 2px dotted #94a3b8;"></span>Chassis Heat-Soak T_ch(t) (1680 RPM C=16)</span></div>
+  </div>
+
+  <h2>2. Simulated Time-to-85°C Envelope vs Power &amp; Fan RPM (SIMULATED_OFFLINE_NO_LIVE_CLEARANCE)</h2>
+  <div class="card">
+    <svg viewBox="0 0 960 380" width="100%" role="img" aria-label="Simulated Time to 85C vs Package Power">
+<rect x="0" y="0" width="960" height="380" rx="10" fill="#0f172a"/>
+<text x="74" y="26" fill="#f8fafc" font-size="14" font-weight="700" font-family="ui-sans-serif, system-ui, sans-serif">Time-to-85°C Thermal Budget vs Sustained Package Power (25°C Ambient, Equilibrium Idle)</text>
+<text x="930" y="26" text-anchor="end" fill="#fbbf24" font-size="11" font-weight="700" font-family="ui-monospace, monospace">SIMULATED_OFFLINE_NO_LIVE_CLEARANCE</text>
+<rect x="74" y="200.5" width="856" height="123.5" fill="#7f1d1d" opacity="0.22"/>
+<text x="82" y="316.0" fill="#fca5a5" font-size="10" font-family="ui-monospace, monospace">FAST-BREACH ZONE (&lt;30 s — faster than 15 s guard + kill reaction)</text>
+<line x1="74" y1="324.0" x2="930" y2="324.0" stroke="#1e293b" stroke-width="1"/>
+<text x="66" y="328.0" text-anchor="end" fill="#94a3b8" font-size="11" font-family="ui-monospace, monospace">1s</text>
+<line x1="74" y1="265.6" x2="930" y2="265.6" stroke="#1e293b" stroke-width="1"/>
+<text x="66" y="269.6" text-anchor="end" fill="#94a3b8" font-size="11" font-family="ui-monospace, monospace">5s</text>
+<line x1="74" y1="225.7" x2="930" y2="225.7" stroke="#1e293b" stroke-width="1"/>
+<text x="66" y="229.7" text-anchor="end" fill="#94a3b8" font-size="11" font-family="ui-monospace, monospace">15s</text>
+<line x1="74" y1="200.5" x2="930" y2="200.5" stroke="#1e293b" stroke-width="1"/>
+<text x="66" y="204.5" text-anchor="end" fill="#94a3b8" font-size="11" font-family="ui-monospace, monospace">30s</text>
+<line x1="74" y1="175.3" x2="930" y2="175.3" stroke="#1e293b" stroke-width="1"/>
+<text x="66" y="179.3" text-anchor="end" fill="#94a3b8" font-size="11" font-family="ui-monospace, monospace">60s</text>
+<line x1="74" y1="116.9" x2="930" y2="116.9" stroke="#1e293b" stroke-width="1"/>
+<text x="66" y="120.9" text-anchor="end" fill="#94a3b8" font-size="11" font-family="ui-monospace, monospace">5m</text>
+<line x1="74" y1="51.8" x2="930" y2="51.8" stroke="#1e293b" stroke-width="1"/>
+<text x="66" y="55.8" text-anchor="end" fill="#94a3b8" font-size="11" font-family="ui-monospace, monospace">30m+</text>
+<line x1="74.0" y1="48" x2="74.0" y2="324" stroke="#1e293b" stroke-width="1"/>
+<text x="74.0" y="342" text-anchor="middle" fill="#94a3b8" font-size="11" font-family="ui-monospace, monospace">25W</text>
+<line x1="151.8" y1="48" x2="151.8" y2="324" stroke="#1e293b" stroke-width="1"/>
+<text x="151.8" y="342" text-anchor="middle" fill="#94a3b8" font-size="11" font-family="ui-monospace, monospace">30W</text>
+<line x1="229.6" y1="48" x2="229.6" y2="324" stroke="#1e293b" stroke-width="1"/>
+<text x="229.6" y="342" text-anchor="middle" fill="#94a3b8" font-size="11" font-family="ui-monospace, monospace">35W</text>
+<line x1="307.5" y1="48" x2="307.5" y2="324" stroke="#1e293b" stroke-width="1"/>
+<text x="307.5" y="342" text-anchor="middle" fill="#94a3b8" font-size="11" font-family="ui-monospace, monospace">40W</text>
+<line x1="385.3" y1="48" x2="385.3" y2="324" stroke="#1e293b" stroke-width="1"/>
+<text x="385.3" y="342" text-anchor="middle" fill="#94a3b8" font-size="11" font-family="ui-monospace, monospace">45W</text>
+<line x1="463.1" y1="48" x2="463.1" y2="324" stroke="#1e293b" stroke-width="1"/>
+<text x="463.1" y="342" text-anchor="middle" fill="#94a3b8" font-size="11" font-family="ui-monospace, monospace">50W</text>
+<line x1="540.9" y1="48" x2="540.9" y2="324" stroke="#1e293b" stroke-width="1"/>
+<text x="540.9" y="342" text-anchor="middle" fill="#94a3b8" font-size="11" font-family="ui-monospace, monospace">55W</text>
+<line x1="618.7" y1="48" x2="618.7" y2="324" stroke="#1e293b" stroke-width="1"/>
+<text x="618.7" y="342" text-anchor="middle" fill="#94a3b8" font-size="11" font-family="ui-monospace, monospace">60W</text>
+<line x1="696.5" y1="48" x2="696.5" y2="324" stroke="#1e293b" stroke-width="1"/>
+<text x="696.5" y="342" text-anchor="middle" fill="#94a3b8" font-size="11" font-family="ui-monospace, monospace">65W</text>
+<line x1="774.4" y1="48" x2="774.4" y2="324" stroke="#1e293b" stroke-width="1"/>
+<text x="774.4" y="342" text-anchor="middle" fill="#94a3b8" font-size="11" font-family="ui-monospace, monospace">70W</text>
+<line x1="852.2" y1="48" x2="852.2" y2="324" stroke="#1e293b" stroke-width="1"/>
+<text x="852.2" y="342" text-anchor="middle" fill="#94a3b8" font-size="11" font-family="ui-monospace, monospace">75W</text>
+<line x1="930.0" y1="48" x2="930.0" y2="324" stroke="#1e293b" stroke-width="1"/>
+<text x="930.0" y="342" text-anchor="middle" fill="#94a3b8" font-size="11" font-family="ui-monospace, monospace">80W</text>
+<line x1="447.5" y1="48" x2="447.5" y2="324" stroke="#eab308" stroke-width="1.1" stroke-dasharray="4,4" opacity="0.7"/>
+<text x="443.5" y="62" text-anchor="end" fill="#eab308" font-size="9.5" font-family="ui-monospace, monospace">C=8 Peak (49W)</text>
+<line x1="867.7" y1="48" x2="867.7" y2="324" stroke="#f97316" stroke-width="1.1" stroke-dasharray="4,4" opacity="0.7"/>
+<text x="863.7" y="62" text-anchor="end" fill="#f97316" font-size="9.5" font-family="ui-monospace, monospace">C=16 Q71 Peak (76W)</text>
+<line x1="925.3" y1="48" x2="925.3" y2="324" stroke="#ef4444" stroke-width="1.1" stroke-dasharray="4,4" opacity="0.7"/>
+<text x="921.3" y="62" text-anchor="end" fill="#ef4444" font-size="9.5" font-family="ui-monospace, monospace">Q74 Trip Peak (79.7W)</text>
+<polyline fill="none" stroke="#ef4444" stroke-width="2.5" points="74.0,48.0 151.8,61.7 229.6,80.1 307.5,97.2 385.3,115.3 463.1,137.3 540.9,172.2 618.7,251.4 696.5,268.8 774.4,278.2 852.2,284.9 930.0,290.5"/>
+<circle cx="74.0" cy="48.0" r="6.2" fill="none" stroke="#fbbf24" stroke-width="1.3" stroke-dasharray="2.5,2"/>
+<circle cx="74.0" cy="48.0" r="3.5" fill="#0f172a" stroke="#ef4444" stroke-width="1.6"/>
+<circle cx="151.8" cy="61.7" r="3.5" fill="#ef4444" stroke="#ef4444" stroke-width="1.6"/>
+<circle cx="229.6" cy="80.1" r="3.5" fill="#ef4444" stroke="#ef4444" stroke-width="1.6"/>
+<circle cx="307.5" cy="97.2" r="3.5" fill="#ef4444" stroke="#ef4444" stroke-width="1.6"/>
+<circle cx="385.3" cy="115.3" r="3.5" fill="#ef4444" stroke="#ef4444" stroke-width="1.6"/>
+<circle cx="463.1" cy="137.3" r="3.5" fill="#ef4444" stroke="#ef4444" stroke-width="1.6"/>
+<circle cx="540.9" cy="172.2" r="3.5" fill="#ef4444" stroke="#ef4444" stroke-width="1.6"/>
+<circle cx="618.7" cy="251.4" r="3.5" fill="#ef4444" stroke="#ef4444" stroke-width="1.6"/>
+<circle cx="696.5" cy="268.8" r="3.5" fill="#ef4444" stroke="#ef4444" stroke-width="1.6"/>
+<circle cx="774.4" cy="278.2" r="3.5" fill="#ef4444" stroke="#ef4444" stroke-width="1.6"/>
+<circle cx="852.2" cy="284.9" r="3.5" fill="#ef4444" stroke="#ef4444" stroke-width="1.6"/>
+<circle cx="930.0" cy="290.5" r="3.5" fill="#ef4444" stroke="#ef4444" stroke-width="1.6"/>
+<polyline fill="none" stroke="#f59e0b" stroke-width="2.5" points="74.0,48.0 151.8,48.0 229.6,48.0 307.5,62.3 385.3,75.8 463.1,88.3 540.9,100.8 618.7,114.0 696.5,129.1 774.4,148.3 852.2,179.1 930.0,247.8"/>
+<circle cx="74.0" cy="48.0" r="3.5" fill="#0f172a" stroke="#f59e0b" stroke-width="1.6"/>
+<circle cx="151.8" cy="48.0" r="6.2" fill="none" stroke="#fbbf24" stroke-width="1.3" stroke-dasharray="2.5,2"/>
+<circle cx="151.8" cy="48.0" r="3.5" fill="#0f172a" stroke="#f59e0b" stroke-width="1.6"/>
+<circle cx="229.6" cy="48.0" r="6.2" fill="none" stroke="#fbbf24" stroke-width="1.3" stroke-dasharray="2.5,2"/>
+<circle cx="229.6" cy="48.0" r="3.5" fill="#0f172a" stroke="#f59e0b" stroke-width="1.6"/>
+<circle cx="307.5" cy="62.3" r="3.5" fill="#f59e0b" stroke="#f59e0b" stroke-width="1.6"/>
+<circle cx="385.3" cy="75.8" r="3.5" fill="#f59e0b" stroke="#f59e0b" stroke-width="1.6"/>
+<circle cx="463.1" cy="88.3" r="3.5" fill="#f59e0b" stroke="#f59e0b" stroke-width="1.6"/>
+<circle cx="540.9" cy="100.8" r="3.5" fill="#f59e0b" stroke="#f59e0b" stroke-width="1.6"/>
+<circle cx="618.7" cy="114.0" r="3.5" fill="#f59e0b" stroke="#f59e0b" stroke-width="1.6"/>
+<circle cx="696.5" cy="129.1" r="3.5" fill="#f59e0b" stroke="#f59e0b" stroke-width="1.6"/>
+<circle cx="774.4" cy="148.3" r="3.5" fill="#f59e0b" stroke="#f59e0b" stroke-width="1.6"/>
+<circle cx="852.2" cy="179.1" r="3.5" fill="#f59e0b" stroke="#f59e0b" stroke-width="1.6"/>
+<circle cx="930.0" cy="247.8" r="3.5" fill="#f59e0b" stroke="#f59e0b" stroke-width="1.6"/>
+<polyline fill="none" stroke="#22c55e" stroke-width="2.5" points="74.0,48.0 151.8,48.0 229.6,48.0 307.5,48.0 385.3,63.9 463.1,76.1 540.9,87.5 618.7,98.8 696.5,110.7 774.4,123.8 852.2,139.6 930.0,161.4"/>
+<circle cx="74.0" cy="48.0" r="3.5" fill="#0f172a" stroke="#22c55e" stroke-width="1.6"/>
+<circle cx="151.8" cy="48.0" r="3.5" fill="#0f172a" stroke="#22c55e" stroke-width="1.6"/>
+<circle cx="229.6" cy="48.0" r="6.2" fill="none" stroke="#fbbf24" stroke-width="1.3" stroke-dasharray="2.5,2"/>
+<circle cx="229.6" cy="48.0" r="3.5" fill="#0f172a" stroke="#22c55e" stroke-width="1.6"/>
+<circle cx="307.5" cy="48.0" r="6.2" fill="none" stroke="#fbbf24" stroke-width="1.3" stroke-dasharray="2.5,2"/>
+<circle cx="307.5" cy="48.0" r="3.5" fill="#0f172a" stroke="#22c55e" stroke-width="1.6"/>
+<circle cx="385.3" cy="63.9" r="3.5" fill="#22c55e" stroke="#22c55e" stroke-width="1.6"/>
+<circle cx="463.1" cy="76.1" r="3.5" fill="#22c55e" stroke="#22c55e" stroke-width="1.6"/>
+<circle cx="540.9" cy="87.5" r="3.5" fill="#22c55e" stroke="#22c55e" stroke-width="1.6"/>
+<circle cx="618.7" cy="98.8" r="3.5" fill="#22c55e" stroke="#22c55e" stroke-width="1.6"/>
+<circle cx="696.5" cy="110.7" r="3.5" fill="#22c55e" stroke="#22c55e" stroke-width="1.6"/>
+<circle cx="774.4" cy="123.8" r="3.5" fill="#22c55e" stroke="#22c55e" stroke-width="1.6"/>
+<circle cx="852.2" cy="139.6" r="3.5" fill="#22c55e" stroke="#22c55e" stroke-width="1.6"/>
+<circle cx="930.0" cy="161.4" r="3.5" fill="#22c55e" stroke="#22c55e" stroke-width="1.6"/>
+<polyline fill="none" stroke="#38bdf8" stroke-width="2.5" points="74.0,48.0 151.8,48.0 229.6,48.0 307.5,48.0 385.3,57.5 463.1,69.8 540.9,81.1 618.7,91.9 696.5,102.8 774.4,114.5 852.2,127.6 930.0,143.7"/>
+<circle cx="74.0" cy="48.0" r="3.5" fill="#0f172a" stroke="#38bdf8" stroke-width="1.6"/>
+<circle cx="151.8" cy="48.0" r="3.5" fill="#0f172a" stroke="#38bdf8" stroke-width="1.6"/>
+<circle cx="229.6" cy="48.0" r="6.2" fill="none" stroke="#fbbf24" stroke-width="1.3" stroke-dasharray="2.5,2"/>
+<circle cx="229.6" cy="48.0" r="3.5" fill="#0f172a" stroke="#38bdf8" stroke-width="1.6"/>
+<circle cx="307.5" cy="48.0" r="6.2" fill="none" stroke="#fbbf24" stroke-width="1.3" stroke-dasharray="2.5,2"/>
+<circle cx="307.5" cy="48.0" r="3.5" fill="#0f172a" stroke="#38bdf8" stroke-width="1.6"/>
+<circle cx="385.3" cy="57.5" r="3.5" fill="#38bdf8" stroke="#38bdf8" stroke-width="1.6"/>
+<circle cx="463.1" cy="69.8" r="3.5" fill="#38bdf8" stroke="#38bdf8" stroke-width="1.6"/>
+<circle cx="540.9" cy="81.1" r="3.5" fill="#38bdf8" stroke="#38bdf8" stroke-width="1.6"/>
+<circle cx="618.7" cy="91.9" r="3.5" fill="#38bdf8" stroke="#38bdf8" stroke-width="1.6"/>
+<circle cx="696.5" cy="102.8" r="3.5" fill="#38bdf8" stroke="#38bdf8" stroke-width="1.6"/>
+<circle cx="774.4" cy="114.5" r="3.5" fill="#38bdf8" stroke="#38bdf8" stroke-width="1.6"/>
+<circle cx="852.2" cy="127.6" r="3.5" fill="#38bdf8" stroke="#38bdf8" stroke-width="1.6"/>
+<circle cx="930.0" cy="143.7" r="3.5" fill="#38bdf8" stroke="#38bdf8" stroke-width="1.6"/>
+<rect x="74" y="48" width="856" height="276" fill="none" stroke="#475569" stroke-width="1.2"/>
+<text x="502.0" y="368" text-anchor="middle" fill="#cbd5e1" font-size="12" font-family="ui-sans-serif, system-ui, sans-serif">Sustained CPU Package Power P_pkg (W) — Hollow: not reached within 1,800 s (dashed ring: steady state ≥85°C)</text>
+<text x="18" y="186.0" text-anchor="middle" fill="#cbd5e1" font-size="12" transform="rotate(-90 18 186.0)" font-family="ui-sans-serif, system-ui, sans-serif">Time to 85°C (s, log scale)</text>
+</svg><div class="legend"><span class="leg-item"><span class="leg-swatch" style="border-top: 3px solid #ef4444;"></span>1,680 RPM (pwm1=128 Measured)</span><span class="leg-item"><span class="leg-swatch" style="border-top: 3px solid #f59e0b;"></span>3,200 RPM (Auto-EC Mid, Interpolated)</span><span class="leg-item"><span class="leg-swatch" style="border-top: 3px solid #22c55e;"></span>4,500 RPM (Auto-EC High, Interpolated)</span><span class="leg-item"><span class="leg-swatch" style="border-top: 3px solid #38bdf8;"></span>5,600 RPM (pwm1=255 Measured)</span></div>
+  </div>
+
+  <h2>3. Real Telemetry Validation &mdash; 8-Fold LONO Parity Plot</h2>
+  <div class="card">
+    <svg viewBox="0 0 960 380" width="100%" role="img" aria-label="8-Fold LONO Out-of-Sample Parity Plot">
+<rect x="0" y="0" width="960" height="380" rx="10" fill="#0f172a"/>
+<text x="68" y="26" fill="#f8fafc" font-size="14" font-weight="700" font-family="ui-sans-serif, system-ui, sans-serif">2-Node 8-Fold LONO Cross-Validation Parity (n=267 Real Observations | RMSE=4.04°C, MAE=3.28°C, ±95% PI=±7.88°C)</text>
+<line x1="68" y1="316.4" x2="932" y2="316.4" stroke="#1e293b" stroke-width="1"/>
+<line x1="97.8" y1="48" x2="97.8" y2="326" stroke="#1e293b" stroke-width="1"/>
+<text x="60" y="320.4" text-anchor="end" fill="#94a3b8" font-size="11" font-family="ui-monospace, monospace">40°C</text>
+<text x="97.8" y="344" text-anchor="middle" fill="#94a3b8" font-size="11" font-family="ui-monospace, monospace">40°C</text>
+<line x1="68" y1="268.5" x2="932" y2="268.5" stroke="#1e293b" stroke-width="1"/>
+<line x1="246.8" y1="48" x2="246.8" y2="326" stroke="#1e293b" stroke-width="1"/>
+<text x="60" y="272.5" text-anchor="end" fill="#94a3b8" font-size="11" font-family="ui-monospace, monospace">50°C</text>
+<text x="246.8" y="344" text-anchor="middle" fill="#94a3b8" font-size="11" font-family="ui-monospace, monospace">50°C</text>
+<line x1="68" y1="220.6" x2="932" y2="220.6" stroke="#1e293b" stroke-width="1"/>
+<line x1="395.7" y1="48" x2="395.7" y2="326" stroke="#1e293b" stroke-width="1"/>
+<text x="60" y="224.6" text-anchor="end" fill="#94a3b8" font-size="11" font-family="ui-monospace, monospace">60°C</text>
+<text x="395.7" y="344" text-anchor="middle" fill="#94a3b8" font-size="11" font-family="ui-monospace, monospace">60°C</text>
+<line x1="68" y1="172.6" x2="932" y2="172.6" stroke="#1e293b" stroke-width="1"/>
+<line x1="544.7" y1="48" x2="544.7" y2="326" stroke="#1e293b" stroke-width="1"/>
+<text x="60" y="176.6" text-anchor="end" fill="#94a3b8" font-size="11" font-family="ui-monospace, monospace">70°C</text>
+<text x="544.7" y="344" text-anchor="middle" fill="#94a3b8" font-size="11" font-family="ui-monospace, monospace">70°C</text>
+<line x1="68" y1="124.7" x2="932" y2="124.7" stroke="#1e293b" stroke-width="1"/>
+<line x1="693.7" y1="48" x2="693.7" y2="326" stroke="#1e293b" stroke-width="1"/>
+<text x="60" y="128.7" text-anchor="end" fill="#94a3b8" font-size="11" font-family="ui-monospace, monospace">80°C</text>
+<text x="693.7" y="344" text-anchor="middle" fill="#94a3b8" font-size="11" font-family="ui-monospace, monospace">80°C</text>
+<line x1="68" y1="76.8" x2="932" y2="76.8" stroke="#1e293b" stroke-width="1"/>
+<line x1="842.6" y1="48" x2="842.6" y2="326" stroke="#1e293b" stroke-width="1"/>
+<text x="60" y="80.8" text-anchor="end" fill="#94a3b8" font-size="11" font-family="ui-monospace, monospace">90°C</text>
+<text x="842.6" y="344" text-anchor="middle" fill="#94a3b8" font-size="11" font-family="ui-monospace, monospace">90°C</text>
+<polygon points="68.0,288.2 814.6,48.0 932.0,48.0 932.0,85.8 185.4,326.0 68.0,326.0" fill="#38bdf8" opacity="0.12"/>
+<line x1="68.0" y1="326.0" x2="932.0" y2="48.0" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="5,4"/>
+<line x1="68" y1="100.7" x2="932" y2="100.7" stroke="#ef4444" stroke-width="1.1" stroke-dasharray="4,4" opacity="0.7"/>
+<line x1="768.1" y1="48" x2="768.1" y2="326" stroke="#ef4444" stroke-width="1.1" stroke-dasharray="4,4" opacity="0.7"/>
+<circle cx="187.2" cy="311.4" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="187.2" cy="295.8" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="351.0" cy="230.4" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="455.3" cy="240.6" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="291.4" cy="277.6" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="202.1" cy="265.8" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="217.0" cy="267.3" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="380.8" cy="259.9" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="217.0" cy="295.0" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="217.0" cy="302.2" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="217.0" cy="304.1" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="231.9" cy="305.4" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="231.9" cy="293.9" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="246.8" cy="272.9" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="559.6" cy="167.1" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="500.0" cy="194.6" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="544.7" cy="212.0" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="485.1" cy="232.6" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="395.7" cy="239.8" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="470.2" cy="248.4" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="246.8" cy="284.0" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="425.5" cy="194.7" r="4.2" fill="#22c55e" opacity="0.95"/>
+<circle cx="753.2" cy="111.0" r="4.2" fill="#f59e0b" opacity="0.95"/>
+<circle cx="842.6" cy="76.0" r="5.0" fill="#ef4444" opacity="0.95"/>
+<circle cx="157.4" cy="312.5" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="142.5" cy="301.5" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="157.4" cy="270.6" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="351.0" cy="265.6" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="187.2" cy="275.2" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="321.2" cy="260.5" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="291.4" cy="272.8" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="202.1" cy="287.8" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="172.3" cy="303.8" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="172.3" cy="309.3" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="172.3" cy="309.0" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="187.2" cy="309.0" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="202.1" cy="296.8" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="217.0" cy="270.2" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="425.5" cy="213.9" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="291.4" cy="253.7" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="395.7" cy="238.6" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="261.7" cy="262.7" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="217.0" cy="296.9" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="217.0" cy="297.1" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="217.0" cy="297.6" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="365.9" cy="215.8" r="4.2" fill="#22c55e" opacity="0.95"/>
+<circle cx="723.4" cy="148.2" r="4.2" fill="#f59e0b" opacity="0.95"/>
+<circle cx="783.0" cy="140.7" r="5.0" fill="#ef4444" opacity="0.95"/>
+<circle cx="172.3" cy="309.3" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="172.3" cy="300.1" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="395.7" cy="252.2" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="380.8" cy="262.9" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="291.4" cy="273.4" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="380.8" cy="242.8" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="202.1" cy="273.6" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="291.4" cy="279.8" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="187.2" cy="281.5" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="291.4" cy="300.9" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="217.0" cy="298.9" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="202.1" cy="302.4" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="231.9" cy="286.8" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="231.9" cy="266.4" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="485.1" cy="177.8" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="544.7" cy="176.9" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="425.5" cy="223.3" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="306.3" cy="251.9" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="231.9" cy="274.0" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="231.9" cy="282.1" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="231.9" cy="282.7" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="380.8" cy="221.3" r="4.2" fill="#22c55e" opacity="0.95"/>
+<circle cx="604.3" cy="161.2" r="4.2" fill="#f59e0b" opacity="0.95"/>
+<circle cx="127.6" cy="295.5" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="142.5" cy="280.2" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="306.3" cy="216.1" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="336.1" cy="228.6" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="365.9" cy="232.0" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="306.3" cy="234.2" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="306.3" cy="249.4" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="380.8" cy="219.8" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="321.2" cy="227.6" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="246.8" cy="252.7" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="246.8" cy="262.7" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="231.9" cy="244.9" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="306.3" cy="229.6" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="261.7" cy="243.1" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="142.5" cy="264.8" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="187.2" cy="234.5" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="336.1" cy="234.5" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="142.5" cy="267.0" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="142.5" cy="281.5" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="142.5" cy="279.8" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="172.3" cy="282.0" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="172.3" cy="268.2" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="217.0" cy="240.2" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="202.1" cy="266.3" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="365.9" cy="254.8" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="306.3" cy="231.6" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="246.8" cy="241.3" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="261.7" cy="235.7" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="187.2" cy="269.7" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="187.2" cy="280.2" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="187.2" cy="280.4" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="202.1" cy="280.3" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="217.0" cy="274.0" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="231.9" cy="262.5" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="321.2" cy="212.4" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="455.3" cy="182.2" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="455.3" cy="228.9" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="231.9" cy="268.1" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="231.9" cy="269.0" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="231.9" cy="272.5" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="246.8" cy="272.9" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="380.8" cy="203.1" r="4.2" fill="#22c55e" opacity="0.95"/>
+<circle cx="529.8" cy="163.4" r="4.2" fill="#f59e0b" opacity="0.95"/>
+<circle cx="142.5" cy="301.4" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="142.5" cy="297.3" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="142.5" cy="275.0" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="351.0" cy="255.1" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="351.0" cy="256.3" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="142.5" cy="263.8" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="380.8" cy="224.2" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="365.9" cy="226.4" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="157.4" cy="255.6" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="157.4" cy="274.6" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="306.3" cy="247.2" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="157.4" cy="265.4" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="261.7" cy="260.2" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="321.2" cy="233.1" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="425.5" cy="222.5" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="202.1" cy="264.8" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="142.5" cy="289.5" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="142.5" cy="289.7" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="157.4" cy="289.8" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="142.5" cy="290.3" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="172.3" cy="290.0" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="202.1" cy="280.3" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="380.8" cy="226.6" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="500.0" cy="208.9" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="440.4" cy="225.4" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="425.5" cy="222.9" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="410.6" cy="229.7" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="410.6" cy="230.7" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="440.4" cy="231.1" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="365.9" cy="244.7" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="202.1" cy="273.6" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="202.1" cy="281.3" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="231.9" cy="270.9" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="231.9" cy="240.0" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="559.6" cy="135.7" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="410.6" cy="187.3" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="455.3" cy="190.1" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="544.7" cy="190.0" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="410.6" cy="217.4" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="231.9" cy="244.7" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="246.8" cy="264.2" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="380.8" cy="212.2" r="4.2" fill="#22c55e" opacity="0.95"/>
+<circle cx="693.7" cy="131.8" r="4.2" fill="#f59e0b" opacity="0.95"/>
+<circle cx="768.1" cy="90.6" r="5.0" fill="#ef4444" opacity="0.95"/>
+<circle cx="172.3" cy="308.6" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="172.3" cy="304.1" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="187.2" cy="292.8" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="217.0" cy="274.6" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="261.7" cy="255.1" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="440.4" cy="243.3" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="321.2" cy="266.6" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="410.6" cy="262.5" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="246.8" cy="266.0" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="231.9" cy="262.2" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="202.1" cy="289.9" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="202.1" cy="302.7" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="231.9" cy="290.7" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="231.9" cy="263.1" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="544.7" cy="170.7" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="425.5" cy="225.6" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="440.4" cy="240.4" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="246.8" cy="274.3" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="246.8" cy="285.3" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="246.8" cy="288.6" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="246.8" cy="289.4" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="365.9" cy="220.0" r="4.2" fill="#22c55e" opacity="0.95"/>
+<circle cx="678.8" cy="142.6" r="4.2" fill="#f59e0b" opacity="0.95"/>
+<circle cx="142.5" cy="305.4" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="142.5" cy="283.9" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="202.1" cy="252.4" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="142.5" cy="284.9" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="246.8" cy="278.6" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="172.3" cy="262.6" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="142.5" cy="279.4" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="351.0" cy="260.0" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="306.3" cy="259.0" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="365.9" cy="264.8" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="380.8" cy="265.4" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="261.7" cy="270.0" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="365.9" cy="236.8" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="157.4" cy="274.5" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="261.7" cy="281.5" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="142.5" cy="288.8" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="142.5" cy="299.4" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="142.5" cy="297.8" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="142.5" cy="300.8" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="142.5" cy="299.8" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="172.3" cy="300.6" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="217.0" cy="292.8" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="202.1" cy="259.5" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="202.1" cy="270.9" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="291.4" cy="271.3" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="187.2" cy="255.9" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="500.0" cy="233.3" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="380.8" cy="241.0" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="187.2" cy="281.7" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="202.1" cy="296.0" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="202.1" cy="296.6" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="202.1" cy="296.7" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="231.9" cy="284.7" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="231.9" cy="256.9" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="544.7" cy="172.0" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="574.5" cy="181.3" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="351.0" cy="234.5" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="231.9" cy="283.4" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="246.8" cy="284.8" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="246.8" cy="284.9" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="246.8" cy="285.4" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="380.8" cy="215.8" r="4.2" fill="#22c55e" opacity="0.95"/>
+<circle cx="470.2" cy="185.6" r="4.2" fill="#f59e0b" opacity="0.95"/>
+<circle cx="172.3" cy="284.0" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="172.3" cy="279.8" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="321.2" cy="260.2" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="336.1" cy="229.4" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="395.7" cy="241.9" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="395.7" cy="237.9" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="217.0" cy="255.3" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="172.3" cy="255.1" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="321.2" cy="235.2" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="321.2" cy="226.3" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="380.8" cy="233.4" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="261.7" cy="238.9" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="187.2" cy="257.1" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="187.2" cy="269.5" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="365.9" cy="210.7" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="291.4" cy="232.9" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="187.2" cy="273.3" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="187.2" cy="282.5" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="187.2" cy="283.2" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="172.3" cy="283.5" r="3.1" fill="#38bdf8" opacity="0.75"/>
+<circle cx="202.1" cy="281.9" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="202.1" cy="262.5" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="410.6" cy="209.2" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="202.1" cy="251.1" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="440.4" cy="208.2" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="365.9" cy="217.6" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="306.3" cy="243.4" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="306.3" cy="252.8" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="217.0" cy="271.2" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="217.0" cy="277.8" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="231.9" cy="278.2" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="231.9" cy="278.2" r="3.1" fill="#60a5fa" opacity="0.75"/>
+<circle cx="246.8" cy="266.1" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="246.8" cy="239.0" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="529.8" cy="159.8" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="425.5" cy="178.4" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="306.3" cy="211.4" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="261.7" cy="254.7" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="261.7" cy="265.6" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="261.7" cy="266.2" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="261.7" cy="266.3" r="3.1" fill="#818cf8" opacity="0.75"/>
+<circle cx="425.5" cy="209.8" r="4.2" fill="#22c55e" opacity="0.95"/>
+<circle cx="708.6" cy="138.3" r="4.2" fill="#f59e0b" opacity="0.95"/>
+<rect x="68" y="48" width="864" height="278" fill="none" stroke="#475569" stroke-width="1.2"/>
+<text x="500.0" y="370" text-anchor="middle" fill="#cbd5e1" font-size="12" font-family="ui-sans-serif, system-ui, sans-serif">Measured Real QBM1250 Temperature (°C)</text>
+<text x="18" y="187.0" text-anchor="middle" fill="#cbd5e1" font-size="12" transform="rotate(-90 18 187.0)" font-family="ui-sans-serif, system-ui, sans-serif">LONO Out-of-Sample Predicted T_die (°C)</text>
+</svg><div class="legend"><span class="leg-item"><span class="leg-dot" style="background:#38bdf8;"></span>Q69 C=4 (5600 RPM)</span><span class="leg-item"><span class="leg-dot" style="background:#60a5fa;"></span>Q70 C=8 (5600 RPM)</span><span class="leg-item"><span class="leg-dot" style="background:#818cf8;"></span>Q71 C=16 (5600 RPM)</span><span class="leg-item"><span class="leg-dot" style="background:#22c55e;"></span>Q74 Settled Idle (1680 RPM)</span><span class="leg-item"><span class="leg-dot" style="background:#f59e0b;"></span>Q74 05:21:59Z Heartbeat (1680 RPM)</span><span class="leg-item"><span class="leg-dot" style="background:#ef4444;"></span>Q74 ~05:22:15Z 85°C+ Breach (1680 RPM)</span></div>
+  </div>
+
+  <h2>4. Offline Scenario Matrix &mdash; Locked 1,680 RPM vs Mitigated (SIMULATED_OFFLINE_NO_LIVE_CLEARANCE)</h2>
+  <div class="card">
+    <table>
+      <thead>
+        <tr>
+          <th>Scenario</th><th>Conc.</th><th>Fan</th><th>Stagger</th><th>Gate</th>
+          <th>Init T_die</th><th>Peak T_die</th><th>Peak T_ch</th><th>Peak RPM</th>
+          <th>≥85°C?</th><th>t_85</th><th>Headroom</th><th>Provenance</th>
+        </tr>
+      </thead>
+      <tbody><tr class="row-breach"><td>Locked 1680 RPM — Q74 PR#996 C=16 Burst (bm-qbm01)</td><td><code>C=16 (Q74 trip)</code></td><td><code>locked_1680</code></td><td>+0s</td><td>Off</td><td>59.8°C</td><td><strong>94.1°C</strong></td><td>59.8°C</td><td>1680</td><td>BREACH</td><td>18.9 s</td><td>-9.1°C</td><td><span class="badge-sim">SIMULATED_OFFLINE_NO_LIVE_CLEARANCE</span></td></tr><tr class="row-breach"><td>Locked 1680 RPM — C=16 (Q71, 2 slots/host)</td><td><code>C=16</code></td><td><code>locked_1680</code></td><td>+0s</td><td>Off</td><td>59.8°C</td><td><strong>93.2°C</strong></td><td>61.4°C</td><td>1680</td><td>BREACH</td><td>15.8 s</td><td>-8.2°C</td><td><span class="badge-sim">SIMULATED_OFFLINE_NO_LIVE_CLEARANCE</span></td></tr><tr class="row-warn"><td>Locked 1680 RPM — C=8 (Q70, 1 slot/host)</td><td><code>C=8</code></td><td><code>locked_1680</code></td><td>+0s</td><td>Off</td><td>59.8°C</td><td><strong>79.9°C</strong></td><td>60.5°C</td><td>1680</td><td>No simulated breach (within ±7.9°C PI)</td><td>NONE (&gt;run)</td><td>+5.1°C</td><td><span class="badge-sim">SIMULATED_OFFLINE_NO_LIVE_CLEARANCE</span></td></tr><tr class="row-warn"><td>Locked 1680 RPM — C=4 (Q69, 1 slot/host)</td><td><code>C=4</code></td><td><code>locked_1680</code></td><td>+0s</td><td>Off</td><td>59.8°C</td><td><strong>79.7°C</strong></td><td>62.1°C</td><td>1680</td><td>No simulated breach (within ±7.9°C PI)</td><td>NONE (&gt;run)</td><td>+5.3°C</td><td><span class="badge-sim">SIMULATED_OFFLINE_NO_LIVE_CLEARANCE</span></td></tr><tr class="row-breach"><td>Locked 1680 RPM — C=1 (F1, 17.6 min long soak)</td><td><code>C=1</code></td><td><code>locked_1680</code></td><td>+0s</td><td>Off</td><td>59.8°C</td><td><strong>87.9°C</strong></td><td>72.3°C</td><td>1680</td><td>BREACH</td><td>885.1 s</td><td>-2.9°C</td><td><span class="badge-sim">SIMULATED_OFFLINE_NO_LIVE_CLEARANCE</span></td></tr><tr class="row-nobreach"><td>Ref Locked 5600 RPM — C=16 (Q71 baseline)</td><td><code>C=16</code></td><td><code>locked_5600</code></td><td>+0s</td><td>Off</td><td>46.2°C</td><td><strong>76.6°C</strong></td><td>47.9°C</td><td>5602</td><td>No simulated breach</td><td>NONE (&gt;run)</td><td>+8.4°C</td><td><span class="badge-sim">SIMULATED_OFFLINE_NO_LIVE_CLEARANCE</span></td></tr><tr class="row-warn"><td>Ref Locked 5600 RPM — Q74 PR#996 Burst counterfactual</td><td><code>C=16 (Q74 trip)</code></td><td><code>locked_5600</code></td><td>+0s</td><td>Off</td><td>46.2°C</td><td><strong>77.4°C</strong></td><td>46.5°C</td><td>5602</td><td>No simulated breach (within ±7.9°C PI)</td><td>NONE (&gt;run)</td><td>+7.6°C</td><td><span class="badge-sim">SIMULATED_OFFLINE_NO_LIVE_CLEARANCE</span></td></tr><tr class="row-breach"><td>Auto-EC (1680-&gt;3200-&gt;4500) — C=16 unstaggered</td><td><code>C=16</code></td><td><code>auto_ec</code></td><td>+0s</td><td>Off</td><td>59.8°C</td><td><strong>88.4°C</strong></td><td>60.7°C</td><td>4489</td><td>BREACH</td><td>17.5 s</td><td>-3.4°C</td><td><span class="badge-sim">SIMULATED_OFFLINE_NO_LIVE_CLEARANCE</span></td></tr><tr class="row-nobreach"><td>Auto-EC (1680-&gt;3200-&gt;4500) — C=8</td><td><code>C=8</code></td><td><code>auto_ec</code></td><td>+0s</td><td>Off</td><td>59.8°C</td><td><strong>76.7°C</strong></td><td>59.9°C</td><td>4190</td><td>No simulated breach</td><td>NONE (&gt;run)</td><td>+8.3°C</td><td><span class="badge-sim">SIMULATED_OFFLINE_NO_LIVE_CLEARANCE</span></td></tr><tr class="row-nobreach"><td>Auto-EC (1680-&gt;3200-&gt;4500) — C=4</td><td><code>C=4</code></td><td><code>auto_ec</code></td><td>+0s</td><td>Off</td><td>59.8°C</td><td><strong>76.0°C</strong></td><td>61.0°C</td><td>4239</td><td>No simulated breach</td><td>NONE (&gt;run)</td><td>+9.0°C</td><td><span class="badge-sim">SIMULATED_OFFLINE_NO_LIVE_CLEARANCE</span></td></tr><tr class="row-warn"><td>Auto-EC (1680-&gt;3200-&gt;4500) — C=1 (17.6 min soak)</td><td><code>C=1</code></td><td><code>auto_ec</code></td><td>+0s</td><td>Off</td><td>59.8°C</td><td><strong>79.6°C</strong></td><td>67.3°C</td><td>4497</td><td>No simulated breach (within ±7.9°C PI)</td><td>NONE (&gt;run)</td><td>+5.4°C</td><td><span class="badge-sim">SIMULATED_OFFLINE_NO_LIVE_CLEARANCE</span></td></tr><tr class="row-warn"><td>Auto-EC + Stagger +15s — C=16</td><td><code>C=16</code></td><td><code>auto_ec</code></td><td>+15s</td><td>Off</td><td>59.8°C</td><td><strong>84.5°C</strong></td><td>60.6°C</td><td>4498</td><td>No simulated breach (within ±7.9°C PI)</td><td>NONE (&gt;run)</td><td>+0.5°C</td><td><span class="badge-sim">SIMULATED_OFFLINE_NO_LIVE_CLEARANCE</span></td></tr><tr class="row-warn"><td>Auto-EC + Stagger +30s — C=16</td><td><code>C=16</code></td><td><code>auto_ec</code></td><td>+30s</td><td>Off</td><td>59.8°C</td><td><strong>81.7°C</strong></td><td>60.6°C</td><td>4494</td><td>No simulated breach (within ±7.9°C PI)</td><td>NONE (&gt;run)</td><td>+3.3°C</td><td><span class="badge-sim">SIMULATED_OFFLINE_NO_LIVE_CLEARANCE</span></td></tr><tr class="row-nobreach"><td>Auto-EC + Stagger +15s + Predictive Gate (75/82/85C) — C=16</td><td><code>C=16</code></td><td><code>auto_ec</code></td><td>+15s</td><td>75/82/85°C</td><td>59.8°C</td><td><strong>74.7°C</strong></td><td>60.0°C</td><td>4144</td><td>No simulated breach</td><td>NONE (&gt;run)</td><td>+10.3°C</td><td><span class="badge-sim">SIMULATED_OFFLINE_NO_LIVE_CLEARANCE</span></td></tr><tr class="row-nobreach"><td>Auto-EC + Stagger +30s + Predictive Gate (75/82/85C) — C=16</td><td><code>C=16</code></td><td><code>auto_ec</code></td><td>+30s</td><td>75/82/85°C</td><td>59.8°C</td><td><strong>74.1°C</strong></td><td>60.2°C</td><td>3992</td><td>No simulated breach</td><td>NONE (&gt;run)</td><td>+10.9°C</td><td><span class="badge-sim">SIMULATED_OFFLINE_NO_LIVE_CLEARANCE</span></td></tr><tr class="row-nobreach"><td>Auto-EC + Stagger +15s + Predictive Gate (75/82/85C) — Q74 Burst</td><td><code>C=16 (Q74 trip)</code></td><td><code>auto_ec</code></td><td>+15s</td><td>75/82/85°C</td><td>59.8°C</td><td><strong>73.3°C</strong></td><td>59.2°C</td><td>3992</td><td>No simulated breach</td><td>NONE (&gt;run)</td><td>+11.7°C</td><td><span class="badge-sim">SIMULATED_OFFLINE_NO_LIVE_CLEARANCE</span></td></tr><tr class="row-nobreach"><td>Fail-safe: Locked 1680 RPM + Predictive Gate (75/82/85C) — C=16</td><td><code>C=16</code></td><td><code>locked_1680</code></td><td>+0s</td><td>75/82/85°C</td><td>59.8°C</td><td><strong>73.5°C</strong></td><td>60.2°C</td><td>1680</td><td>No simulated breach</td><td>NONE (&gt;run)</td><td>+11.5°C</td><td><span class="badge-sim">SIMULATED_OFFLINE_NO_LIVE_CLEARANCE</span></td></tr></tbody>
+    </table>
+    <p class="sub" style="margin:10px 0 0;">
+      Note: Headroom is compared against the 2-node LONO 95% symmetric error bound
+      (<code>±7.88°C</code>). Gated scenarios scale instantaneous dynamic power
+      (<code>0.65x</code> admit cap / <code>0.35x</code> throttle) without extending total job
+      duration, so they overstate fixed-work thermal headroom.
+    </p>
+  </div>
+
+  <h2>5. Per-Host 8-Fold LONO Cross-Validation (2-Node RC Model)</h2>
+  <div class="card">
+    <table>
+      <thead>
+        <tr>
+          <th>Held-Out Host</th><th>Test n</th><th>Train-Fold 5600-RPM Mean</th>
+          <th>LONO RMSE</th><th>LONO MAE</th><th>Max Abs Error</th><th>Bias</th>
+          <th>±95% Sym. Bound</th>
+        </tr>
+      </thead>
+      <tbody><tr><td><code>bm-qbm01</code></td><td>24</td><td>5601.71</td><td>5.081°C</td><td>4.202°C</td><td>10.81°C</td><td>-3.33°C</td><td>±8.47°C</td></tr><tr><td><code>bm-qbm02</code></td><td>24</td><td>5601.67</td><td>3.997°C</td><td>3.347°C</td><td>9.33°C</td><td>-2.25°C</td><td>±6.84°C</td></tr><tr><td><code>bm-qbm03</code></td><td>23</td><td>5601.67</td><td>3.906°C</td><td>3.113°C</td><td>9.76°C</td><td>-2.38°C</td><td>±7.70°C</td></tr><tr><td><code>node15</code></td><td>43</td><td>5601.67</td><td>4.385°C</td><td>3.625°C</td><td>11.08°C</td><td>+3.06°C</td><td>±7.72°C</td></tr><tr><td><code>node17</code></td><td>44</td><td>5599.17</td><td>3.769°C</td><td>2.997°C</td><td>8.68°C</td><td>+1.08°C</td><td>±6.90°C</td></tr><tr><td><code>node3</code></td><td>23</td><td>5599.17</td><td>3.979°C</td><td>3.237°C</td><td>9.75°C</td><td>-2.37°C</td><td>±7.69°C</td></tr><tr><td><code>node5</code></td><td>43</td><td>5604.33</td><td>3.876°C</td><td>3.209°C</td><td>9.66°C</td><td>-0.54°C</td><td>±7.17°C</td></tr><tr><td><code>node6</code></td><td>43</td><td>5604.33</td><td>3.581°C</td><td>2.837°C</td><td>7.90°C</td><td>+1.84°C</td><td>±6.77°C</td></tr></tbody>
+    </table>
+    <p class="sub" style="margin:10px 0 0;">
+      Zero-leakage preprocessing: <code>bm-qbm01</code>'s unmeasured pre-Phase2 5,600-RPM tach
+      reading (<code>MT-06</code>) is stored as <code>null</code> and imputed strictly inside each
+      LONO training fold from measured training-fold hosts only.
+    </p>
+  </div>
+
+  <h2>6. Real Measured 05:22:32Z Q74-48 Thermal Trip Evidence (Read-Only)</h2>
+  <div class="card">
+    <table>
+      <thead>
+        <tr>
+          <th>Host</th><th>Post-Phase2 RPM</th><th>Burst RPM</th><th>Idle 03:31Z</th>
+          <th>Heartbeat 05:21:59Z</th><th>Breach ~05:22:15Z</th>
+          <th>RAPL P_pkg (21:49→22:01→22:13Z)</th>
+        </tr>
+      </thead>
+      <tbody><tr><td><code>node5</code></td><td>1691</td><td><span class="muted">UNMEASURED</span></td><td>59.0°C</td><td>65.0°C</td><td><span class="muted">UNMEASURED (&lt;85.0°C)</span></td><td>11.3 → 18.5 → 63.4 W</td></tr><tr><td><code>node6</code></td><td>1686</td><td><span class="muted">UNMEASURED</span></td><td>62.0°C</td><td>81.0°C</td><td><span class="muted">UNMEASURED (&lt;85.0°C)</span></td><td>11.7 → 40.0 → 64.2 W</td></tr><tr><td><code>node15</code></td><td>1671</td><td><span class="muted">UNMEASURED</span></td><td>59.0°C</td><td>69.0°C</td><td><span class="muted">UNMEASURED (&lt;85.0°C)</span></td><td>11.9 → 29.5 → 46.5 W</td></tr><tr><td><code>node17</code></td><td>1684</td><td><span class="muted">UNMEASURED</span></td><td>59.0°C</td><td>80.0°C</td><td><strong style="color:#f87171">85.0°C (BREACH)</strong></td><td>11.4 → 45.1 → 69.8 W</td></tr><tr><td><code>bm-qbm01</code></td><td>1671</td><td><span class="muted">UNMEASURED</span></td><td>62.0°C</td><td>84.0°C</td><td><strong style="color:#f87171">90.0°C (BREACH)</strong></td><td>12.3 → 45.5 → 79.7 W</td></tr><tr><td><code>bm-qbm02</code></td><td>1673</td><td><span class="muted">UNMEASURED</span></td><td>58.0°C</td><td>82.0°C</td><td><strong style="color:#f87171">86.0°C (BREACH)</strong></td><td>11.4 → 41.5 → 51.9 W</td></tr><tr><td><code>bm-qbm03</code></td><td>1689</td><td><span class="muted">UNMEASURED</span></td><td>59.0°C</td><td>74.0°C</td><td><span class="muted">UNMEASURED (&lt;85.0°C)</span></td><td>10.8 → 32.2 → 72.0 W</td></tr><tr><td><code>node3</code></td><td>1673</td><td><span class="muted">UNMEASURED</span></td><td>58.0°C</td><td>79.0°C</td><td><span class="muted">UNMEASURED (&lt;85.0°C)</span></td><td>11.0 → 42.6 → 61.5 W</td></tr></tbody>
+    </table>
+  </div>
+
+  <h2>7. Explicit Missing / Unmeasured Telemetry Gaps</h2>
+  <div class="card">
+    <table>
+      <thead>
+        <tr><th>ID</th><th>Signal</th><th>Status</th><th>Handling in Digital Twin</th></tr>
+      </thead>
+      <tbody><tr><td><code>MT-01</code></td><td>Live fan1_input RPM during 2026-12-25T05:21:59Z-05:22:32Z Q74 burst</td><td><code>UNMEASURED</code></td><td>Calibration models Q74_trip at post-Phase2 measured ~1,680 RPM; scenario simulator explicitly compares locked 1,680 RPM vs dynamic Auto-EC ramp.</td></tr><tr><td><code>MT-02</code></td><td>Exact 05:22:15Z/05:22:32Z temps for 5 non-breaching QBMs (node5, node6, node15, bm-qbm03, node3)</td><td><code>UNMEASURED_RIGHT_CENSORED_BELOW_85C</code></td><td>Marked null/censored in host evidence; excluded from point MSE at 05:22:15Z rather than imputed.</td></tr><tr><td><code>MT-03</code></td><td>Pre-burst 05:21:49Z die temps and 05:24Z per-host cooldown receipt</td><td><code>UNMEASURED_OVERWRITTEN_HEARTBEAT</code></td><td>Pre-burst 05:21:49Z marked null; ODE initializes causally from measured 05:18-05:21:49Z RAPL idle power without peeking at 05:21:59Z temp.</td></tr><tr><td><code>MT-04</code></td><td>Direct per-QBM intake ambient probe and physical chassis temperature T_ch</td><td><code>UNMEASURED_PROXIED_BY_ESXI_INLET</code></td><td>esxi01=-3.0 C quarantined; T_amb uses mean of valid esxi02/03/04 inlets (24.0-26.7 C) where logged and a fixed 24.0 C proxy for Q69/Q70/Q71; T_ch treated as an unobserved latent RC state.</td></tr><tr><td><code>MT-05</code></td><td>Sub-second instantaneous CPU package power P_pkg(t)</td><td><code>UNMEASURED_12S_INTERVAL_AVERAGED</code></td><td>Interval averages centered at midpoint (t_k - 6 s) with linear interpolation; total out-of-sample uncertainty quantified via 8-fold LONO 95% PI.</td></tr><tr><td><code>MT-06</code></td><td>Intermediate QBM1250 RPM points (~3,200 &amp; ~4,500 RPM) and bm-qbm01 pre-Phase2 5,600 RPM tach reading</td><td><code>UNMEASURED_INTERPOLATED_POWER_LAW</code></td><td>bm-qbm01 5600-RPM baseline is stored as rpm=null (rpm_measured=False) and imputed strictly inside each calibration/LONO training fold from measured training-fold hosts (full 7-host measured mean 5,601.71 RPM); intermediate RPMs follow power-law R_th(RPM) interpolation.</td></tr><tr><td><code>MT-07</code></td><td>Direct QBM wall-plug AC power &amp; Slot 7 / Slot 12 clamp-meter RMS amps</td><td><code>UNMEASURED_ELECTRICAL_CLEARANCE_NOT_GRANTED</code></td><td>Strictly offline thermal simulation only; EVERY simulated output carries SIMULATED_OFFLINE_NO_LIVE_CLEARANCE and live_clearance_granted=False.</td></tr></tbody>
+    </table>
+  </div>
+
+  <div class="footer">
+    Boylenet Proposal F2 &mdash; Pure-Stdlib QBM1250 Thermal Digital Twin |
+    SIMULATED_OFFLINE_NO_LIVE_CLEARANCE | Zero Network Assets | Immutable 85.0°C Hard Stop Ceiling
+  </div>
+</div>
+</body>
+</html>

@@ -1,0 +1,170 @@
+"""Command-line interface for the QBM1250 Lumped-Capacitance RC Thermal Digital Twin."""
+
+from __future__ import annotations
+
+import argparse
+import pathlib
+import sys
+from collections.abc import Sequence
+
+from .calibration import run_full_calibration_and_lono_cv
+from .reporting import build_json_report, render_html_report, render_markdown_memo
+from .safety import SIMULATION_LABEL, dumps_strict_json
+from .scenarios import run_scenario_suite
+from .telemetry import (
+    BUNDLED_SNAPSHOT_PATH,
+    extract_real_telemetry_from_disk,
+    load_bundled_telemetry,
+    save_telemetry_snapshot,
+)
+
+
+def _cmd_extract(args: argparse.Namespace) -> int:
+    dataset = extract_real_telemetry_from_disk(
+        wave6_dir=pathlib.Path(args.wave6_dir),
+        power_dir=pathlib.Path(args.power_dir),
+        envelope_json=pathlib.Path(args.envelope_json),
+    )
+    out = pathlib.Path(args.output)
+    save_telemetry_snapshot(dataset, out)
+    print(
+        f"[extract] wrote {out} | calibration_obs={dataset.total_calibration_obs} "
+        f"holdout_obs={dataset.total_holdout_obs} gaps={len(dataset.missing_telemetry_gaps)}"
+    )
+    return 0
+
+
+def _cmd_report(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
+    if args.from_disk:
+        if not (args.wave6_dir and args.power_dir and args.envelope_json):
+            parser.error(
+                "--from-disk requires --wave6-dir, --power-dir, and --envelope-json."
+            )
+        dataset = extract_real_telemetry_from_disk(
+            wave6_dir=pathlib.Path(args.wave6_dir),
+            power_dir=pathlib.Path(args.power_dir),
+            envelope_json=pathlib.Path(args.envelope_json),
+        )
+    else:
+        snap_path = pathlib.Path(args.snapshot) if args.snapshot else BUNDLED_SNAPSHOT_PATH
+        dataset = load_bundled_telemetry(snap_path)
+
+    cal = run_full_calibration_and_lono_cv(dataset, dt_opt=args.dt_opt, dt_eval=args.dt_eval)
+    scenarios, t85 = run_scenario_suite(cal.two_node_params, dataset)
+
+    out_dir = pathlib.Path(args.output_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    json_doc = build_json_report(dataset, cal, scenarios, t85)
+    json_path = out_dir / "thermal_twin_report.json"
+    md_path = out_dir / "THERMAL_TWIN_MEMO.md"
+    html_path = out_dir / "thermal_twin_report.html"
+
+    json_path.write_text(dumps_strict_json(json_doc), encoding="utf-8")
+    md_path.write_text(render_markdown_memo(dataset, cal, scenarios, t85), encoding="utf-8")
+    html_path.write_text(render_html_report(dataset, cal, scenarios, t85), encoding="utf-8")
+
+    m2 = cal.two_node.lono_overall_metrics
+    m1 = cal.one_node.lono_overall_metrics
+    print(
+        f"[report] {SIMULATION_LABEL} | "
+        f"2-node LONO RMSE={m2.rmse_c:.3f}C (1-node={m1.rmse_c:.3f}C, "
+        f"-{cal.lono_rmse_reduction_pct:.1f}%) | "
+        f"MAE={m2.mae_c:.3f}C | max={m2.max_abs_error_c:.2f}C | "
+        f"PI95=±{m2.pi95_symmetric_halfwidth_c:.2f}C"
+    )
+    print(f"  JSON: {json_path}")
+    print(f"  MEMO: {md_path}")
+    print(f"  HTML: {html_path}")
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="qbm-thermal-twin",
+        description=(
+            "Pure-stdlib QBM1250 Lumped-Capacitance RC Thermal Digital Twin "
+            "(strictly offline simulation; no live clearance)."
+        ),
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_ext = sub.add_parser(
+        "extract",
+        help="Read-only extract real Boylenet QBM1250 telemetry snapshot from on-disk receipts.",
+    )
+    p_ext.add_argument(
+        "--wave6-dir",
+        required=True,
+        help="Directory containing campaign receipt subdirectories (read-only).",
+    )
+    p_ext.add_argument(
+        "--power-dir",
+        required=True,
+        help="Directory containing power_telemetry.jsonl* logs (read-only).",
+    )
+    p_ext.add_argument(
+        "--envelope-json",
+        required=True,
+        help="Path to operating_envelope_v1.json receipt (read-only).",
+    )
+    p_ext.add_argument(
+        "--output",
+        default=str(BUNDLED_SNAPSHOT_PATH),
+        help="Destination path for extracted JSON telemetry snapshot.",
+    )
+    p_ext.set_defaults(func=_cmd_extract)
+
+    p_rep = sub.add_parser(
+        "report",
+        help="Run calibration, 8-fold LONO CV, scenario suite, and generate JSON/MD/HTML reports.",
+    )
+    p_rep.add_argument(
+        "--output-dir",
+        default=".",
+        help="Directory for thermal_twin_report.{json,html} and THERMAL_TWIN_MEMO.md.",
+    )
+    p_rep.add_argument(
+        "--snapshot",
+        default=None,
+        help="Optional telemetry snapshot JSON path (defaults to bundled immutable snapshot).",
+    )
+    p_rep.add_argument(
+        "--from-disk",
+        action="store_true",
+        help=(
+            "Read directly from local receipts/logs "
+            "(requires --wave6-dir, --power-dir, and --envelope-json)."
+        ),
+    )
+    p_rep.add_argument("--wave6-dir", default=None, help="Receipt directory for --from-disk.")
+    p_rep.add_argument("--power-dir", default=None, help="Power log directory for --from-disk.")
+    p_rep.add_argument(
+        "--envelope-json", default=None, help="operating_envelope_v1.json path for --from-disk."
+    )
+    p_rep.add_argument(
+        "--dt-opt",
+        type=float,
+        default=2.0,
+        help="RK4 time step [s] during Nelder-Mead/coordinate-descent optimization (default 2.0).",
+    )
+    p_rep.add_argument(
+        "--dt-eval",
+        type=float,
+        default=1.0,
+        help="RK4 time step [s] during final prediction/LONO evaluation (default 1.0).",
+    )
+    p_rep.set_defaults(func=_cmd_report)
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.command == "report":
+        return _cmd_report(args, parser)
+    return int(args.func(args))
+
+
+if __name__ == "__main__":
+    sys.exit(main())
