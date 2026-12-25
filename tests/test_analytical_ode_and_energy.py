@@ -178,7 +178,7 @@ def test_compiled_fast_rk4_matches_reference_two_node_rk4_machine_precision() ->
     )
     ep = ThermalEpisode(
         episode_id="eq_check",
-        host="node5",
+        host="qbm-01",
         regime="test",
         rpm=1680.0,
         rpm_measured=True,

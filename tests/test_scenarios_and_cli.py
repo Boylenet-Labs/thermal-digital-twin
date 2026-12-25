@@ -138,7 +138,7 @@ def test_time_to_85_map_monotonic_in_power_and_rpm() -> None:
 
 
 def test_time_to_85_map_continues_integration_through_full_horizon_after_crossing() -> None:
-    """Regression test for Codex Blocker 1: record first 85 C crossing AND integrate full 1800 s."""
+    """Regression test: record first 85 C crossing AND integrate full 1800 s."""
     params = TwoNodeParams(
         c_die=4.04481,
         c_ch=1002.51895,
@@ -170,7 +170,7 @@ def test_time_to_85_map_continues_integration_through_full_horizon_after_crossin
             assert pt.unmitigated_horizon_peak_c > HARD_STOP_CEILING_C
 
     assert crossing_count == 36
-    # Specific Codex benchmark point: 1,680 RPM and 50 W -> crosses 85 C at ~171.0 s,
+    # Specific benchmark point: 1,680 RPM and 50 W -> crosses 85 C at ~171.0 s,
     # continues to ~119.88 C at 1,800 s (NOT truncated at 85.01 C!)
     pt_50 = by_key[(1680.0, 50.0)]
     assert pt_50.first_85c_crossing_s is not None
@@ -207,7 +207,7 @@ def test_cli_report_generates_valid_json_memo_and_zero_network_html(
         assert sc["live_clearance_granted"] is False
         assert sc["trajectory"]["simulation_provenance"] == SIMULATION_LABEL
 
-    # Validate full-horizon peak reporting on Time-to-85 C sweep (Codex Blocker 1)
+    # Validate full-horizon peak reporting on Time-to-85 C sweep
     t85_pts = {
         (pt["rpm"], pt["power_w"]): pt for pt in doc["simulated_time_to_85c_map"]["points"]
     }
@@ -223,7 +223,7 @@ def test_cli_report_generates_valid_json_memo_and_zero_network_html(
     md_text = md_path.read_text(encoding="utf-8")
     assert SIMULATION_LABEL in md_text
     assert "05:22:32Z" in md_text
-    assert "bm-qbm01" in md_text
+    assert "qbm-05" in md_text
     assert "90.0 °C" in md_text
     assert "MT-01" in md_text
     assert "Root Cause Confirmed Quantitatively" not in md_text

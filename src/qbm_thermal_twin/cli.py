@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import argparse
+import json
 import pathlib
 import sys
 from collections.abc import Sequence
 
 from .calibration import run_full_calibration_and_lono_cv
 from .reporting import build_json_report, render_html_report, render_markdown_memo
-from .safety import SIMULATION_LABEL, dumps_strict_json
+from .safety import SIMULATION_LABEL, ThermalSafetyError, dumps_strict_json
 from .scenarios import run_scenario_suite
 from .telemetry import (
     BUNDLED_SNAPSHOT_PATH,
@@ -19,11 +20,22 @@ from .telemetry import (
 )
 
 
+def _load_host_aliases(path: str | None) -> dict[str, str] | None:
+    """Load the optional raw-name -> pseudonym JSON object used during extraction."""
+    if path is None:
+        return None
+    doc = json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
+    if not isinstance(doc, dict) or not all(isinstance(v, str) for v in doc.values()):
+        raise ThermalSafetyError("--host-alias-json must be a JSON object of string values")
+    return doc
+
+
 def _cmd_extract(args: argparse.Namespace) -> int:
     dataset = extract_real_telemetry_from_disk(
-        wave6_dir=pathlib.Path(args.wave6_dir),
+        receipts_dir=pathlib.Path(args.receipts_dir),
         power_dir=pathlib.Path(args.power_dir),
         envelope_json=pathlib.Path(args.envelope_json),
+        host_aliases=_load_host_aliases(args.host_alias_json),
     )
     out = pathlib.Path(args.output)
     save_telemetry_snapshot(dataset, out)
@@ -36,14 +48,15 @@ def _cmd_extract(args: argparse.Namespace) -> int:
 
 def _cmd_report(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     if args.from_disk:
-        if not (args.wave6_dir and args.power_dir and args.envelope_json):
+        if not (args.receipts_dir and args.power_dir and args.envelope_json):
             parser.error(
-                "--from-disk requires --wave6-dir, --power-dir, and --envelope-json."
+                "--from-disk requires --receipts-dir, --power-dir, and --envelope-json."
             )
         dataset = extract_real_telemetry_from_disk(
-            wave6_dir=pathlib.Path(args.wave6_dir),
+            receipts_dir=pathlib.Path(args.receipts_dir),
             power_dir=pathlib.Path(args.power_dir),
             envelope_json=pathlib.Path(args.envelope_json),
+            host_aliases=_load_host_aliases(args.host_alias_json),
         )
     else:
         snap_path = pathlib.Path(args.snapshot) if args.snapshot else BUNDLED_SNAPSHOT_PATH
@@ -94,7 +107,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Read-only extract real Boylenet QBM1250 telemetry snapshot from on-disk receipts.",
     )
     p_ext.add_argument(
-        "--wave6-dir",
+        "--receipts-dir",
         required=True,
         help="Directory containing campaign receipt subdirectories (read-only).",
     )
@@ -107,6 +120,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--envelope-json",
         required=True,
         help="Path to operating_envelope_v1.json receipt (read-only).",
+    )
+    p_ext.add_argument(
+        "--host-alias-json",
+        default=None,
+        help="JSON object mapping raw host/inlet names to qbm-NN / inlet-NN (keep private).",
     )
     p_ext.add_argument(
         "--output",
@@ -134,13 +152,16 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help=(
             "Read directly from local receipts/logs "
-            "(requires --wave6-dir, --power-dir, and --envelope-json)."
+            "(requires --receipts-dir, --power-dir, and --envelope-json)."
         ),
     )
-    p_rep.add_argument("--wave6-dir", default=None, help="Receipt directory for --from-disk.")
+    p_rep.add_argument("--receipts-dir", default=None, help="Receipt directory for --from-disk.")
     p_rep.add_argument("--power-dir", default=None, help="Power log directory for --from-disk.")
     p_rep.add_argument(
         "--envelope-json", default=None, help="operating_envelope_v1.json path for --from-disk."
+    )
+    p_rep.add_argument(
+        "--host-alias-json", default=None, help="Private raw-name mapping for --from-disk."
     )
     p_rep.add_argument(
         "--dt-opt",

@@ -157,7 +157,7 @@ def render_markdown_memo(
     soak_headroom_pct = (soak_delta_c / headroom_5600_c) * 100.0 if headroom_5600_c > 0 else 0.0
     holdout_note = (
         f" (`{m2_ext.rmse_c:.3f} °C` 2-node vs `{m1_ext.rmse_c:.3f} °C` 1-node; "
-        "note `node5` is also in the calibration set, so this holdout is not host-unseen)"
+        "note `qbm-01` is also in the calibration set, so this holdout is not host-unseen)"
         if (m2_ext is not None and m1_ext is not None)
         else ""
     )
@@ -177,20 +177,21 @@ def render_markdown_memo(
         "",
         "## 1. Executive Summary",
         "",
-        "On `2026-12-25T05:22:32Z`, the Boylenet Q74-48 guard (`bd-q74-48-guard.service`) executed "
-        "an automatic emergency thermal recontainment across all 8 Dell QBM1250 bare-metal hosts "
-        "(`48 -> 0` runners, `kill_internal_s = 15.045 s`, `clean_f1_zero = True`) after PR `#996` "
-        "dispatched a 16-shard monorepo CI burst (`C=16`, 2 slots/host) under "
+        "On `2026-12-25T05:22:32Z`, the Boylenet Q74-48 guard (`fleet-thermal-guard.service`) "
+        "executed an automatic emergency thermal recontainment across all 8 Dell QBM1250 "
+        "bare-metal hosts "
+        "(`48 -> 0` runners, `kill_internal_s = 15.045 s`, `clean_f1_zero = True`) after a "
+        "16-shard CI burst was dispatched (`C=16`, 2 slots/host) under "
         "`FanCtrlOvrd=Disabled` (`pwm1=128`, BIOS idle `~1,680 RPM`). Three hosts simultaneously "
-        "breached the `85.0 °C` hard ceiling: **`bm-qbm01` (`90.0 °C`)**, **`bm-qbm02` "
-        "(`86.0 °C`)**, and **`node17` (`85.0 °C`)**.",
+        "breached the `85.0 °C` hard ceiling: **`qbm-05` (`90.0 °C`)**, **`qbm-06` "
+        "(`86.0 °C`)**, and **`qbm-04` (`85.0 °C`)**.",
         "",
         "This pure-Python-stdlib thermal digital twin calibrates a **2-node lumped-capacitance RC "
         "network (CPU die + chassis heat-soak)** against **`267` real measured QBM1250 temperature "
         "observations** paired with 12-second RAPL package power telemetry across all 8 physical "
         "hosts and both measured fan regimes (`~5,600 RPM` and `~1,680 RPM`), validated via strict "
         "**8-fold Leave-One-Node-Out (LONO) cross-validation** and an additional external holdout "
-        "on the 17.6-minute `F1` (`C=1`) soak (`n = 63` observations on `node5`, which also "
+        "on the 17.6-minute `F1` (`C=1`) soak (`n = 63` observations on `qbm-01`, which also "
         "appears in calibration):",
         "",
         f"- **2-Node LONO Cross-Validation (`n = {m2_lono.n_obs}` unseen-host points):** "
@@ -214,7 +215,7 @@ def render_markdown_memo(
         f"model, steady-state `11.5 W, 25 °C` idle rises by **`+{soak_delta_c:.1f} °C`** "
         f"(`{t_idle_5600:.1f} °C` -> `{t_idle_1680:.1f} °C`), which is quantitatively consistent "
         "with the hypothesis that elevated pre-burst heat-soak left reduced headroom before the "
-        "`70-80 W` simultaneous 2-slot RAPL burst pushed `bm-qbm01`, `bm-qbm02`, and `node17` "
+        "`70-80 W` simultaneous 2-slot RAPL burst pushed `qbm-05`, `qbm-06`, and `qbm-04` "
         "over `85.0 °C` in `< 25 s`. Because live burst fan RPM (`MT-01`) and physical chassis "
         "temperature (`MT-04`) were unmeasured, this model fit supports — rather than directly "
         "proves — that mechanism.",
@@ -226,6 +227,7 @@ def render_markdown_memo(
         "### 2.1 Measured `05:21:49Z`-`05:22:32Z` Q74-48 Thermal Trip Evidence",
         "*(All values below are **MEASURED** from on-disk receipts & `power_telemetry.jsonl`; "
         "unavailable points are marked `UNMEASURED`.)*",
+        "*Host (`qbm-NN`) and inlet-sensor (`inlet-NN`) identifiers are pseudonyms.*",
         "",
         "| Host | Phase2 Post RPM (`pwm1=128`) | Burst RPM | Settled Idle `03:31Z` | "
         "Pre `05:21:49Z` Temp | Heartbeat `05:21:59Z` | Breach `~05:22:15Z` | "
@@ -253,10 +255,10 @@ def render_markdown_memo(
             f"`{dataset.q74_trip_summary['qbm8_pkg_sum_052201z_w']:.1f} W` (`05:22:01Z`) -> "
             f"**`{dataset.q74_trip_summary['qbm8_pkg_sum_052213z_w']:.1f} W`** (`05:22:13Z` peak; "
             f"PSYS `{dataset.q74_trip_summary['qbm8_psys_sum_052213z_w']:.1f} W`).",
-            f"- **Ambient Proxy (`05:21:59Z`):** Valid ESXi rack inlets (`esxi02=23 °C`, "
-            f"`esxi03=25 °C`, `esxi04=26 °C`) mean = **`"
+            f"- **Ambient Proxy (`05:21:59Z`):** Valid ESXi rack inlets (`inlet-02=23 °C`, "
+            f"`inlet-03=25 °C`, `inlet-04=26 °C`) mean = **`"
             f"{dataset.q74_trip_summary['valid_inlet_proxy_052159z_c']:.2f} °C`** "
-            "(`esxi01=-3.0 °C` faulty probe quarantined).",
+            "(`inlet-01=-3.0 °C` faulty probe quarantined).",
             "",
             "### 2.2 Explicit Missing / Unmeasured Telemetry Inventory",
             "",
@@ -357,7 +359,7 @@ def render_markdown_memo(
             if m2_ext
             else "",
             "",
-            "> **Holdout Note:** The `F1` (`n=63`) soak uses `node5`, which also appears in the "
+            "> **Holdout Note:** The `F1` (`n=63`) soak uses `qbm-01`, which also appears in the "
             "calibration set, so it is not host-unseen. On that `C=1` soak, the 1-node model has "
             "lower RMSE than the 2-node model; the 2-node improvement is established on the "
             "8-host, two-regime LONO CV (`n=267`).",
@@ -382,7 +384,7 @@ def render_markdown_memo(
     lines.extend(
         [
             "",
-            "> **Zero-Leakage Preprocessing Note:** `bm-qbm01`'s unmeasured pre-Phase2 "
+            "> **Zero-Leakage Preprocessing Note:** `qbm-05`'s unmeasured pre-Phase2 "
             "`5,600 RPM` tach reading (`MT-06`) is stored as `null` in the dataset and imputed "
             "strictly inside each LONO training fold from measured training-fold hosts only "
             "(never using the held-out host's RPM).",
@@ -525,7 +527,7 @@ def render_markdown_memo(
             "still: (a) complete Slot 7 / Slot 12 clamp-meter RMS amp verification "
             "(`ELECTRICAL_CLEARANCE`), (b) verify whether Dell EC actually ramps `fan1_input` "
             "above `1,680 RPM` under single-host canary load (`MT-01`), and (c) preserve the "
-            "immutable `85.0 °C` hard stop in `bd-q74-48-guard.service`.",
+            "immutable `85.0 °C` hard stop in `fleet-thermal-guard.service`.",
             "",
         ]
     )
@@ -1171,8 +1173,8 @@ def render_html_report(
   <div class="sub">
     Generated UTC: <code>{gen_utc}</code> | Real Telemetry Dataset:
     <code>n={dataset.total_calibration_obs}</code> measured observations across 8 QBM1250 hosts +
-    <code>n={dataset.total_holdout_obs}</code> external <code>F1</code> holdout (<code>node5</code>,
-    also in calibration) |
+    <code>n={dataset.total_holdout_obs}</code> external <code>F1</code> holdout
+    (<code>qbm-01</code>, also in calibration) |
     2-Node RC (<code>C_die={p2.c_die:.2f} J/K</code>, <code>C_ch={p2.c_ch:.1f} J/K</code>,
     <code>R_dc={p2.r_dc:.3f} K/W</code>, <code>alpha={p2.alpha:.3f}</code>)
   </div>
@@ -1198,7 +1200,7 @@ def render_html_report(
     <div class="kpi">
       <div class="k-lbl">Real 05:22:32Z Trip Peak</div>
       <div class="k-val" style="color:#f87171">90.0°C</div>
-      <div class="k-sub">bm-qbm01 90°C, qbm02 86°C, node17 85°C</div>
+      <div class="k-sub">qbm-05 90°C, qbm-06 86°C, qbm-04 85°C</div>
     </div>
   </div>
 
@@ -1250,7 +1252,7 @@ def render_html_report(
       <tbody>{"".join(fold_rows)}</tbody>
     </table>
     <p class="sub" style="margin:10px 0 0;">
-      Zero-leakage preprocessing: <code>bm-qbm01</code>'s unmeasured pre-Phase2 5,600-RPM tach
+      Zero-leakage preprocessing: <code>qbm-05</code>'s unmeasured pre-Phase2 5,600-RPM tach
       reading (<code>MT-06</code>) is stored as <code>null</code> and imputed strictly inside each
       LONO training fold from measured training-fold hosts only.
     </p>
@@ -1282,7 +1284,8 @@ def render_html_report(
 
   <div class="footer">
     Boylenet Proposal F2 &mdash; Pure-Stdlib QBM1250 Thermal Digital Twin |
-    {SIMULATION_LABEL} | Zero Network Assets | Immutable 85.0°C Hard Stop Ceiling
+    {SIMULATION_LABEL} | Zero Network Assets | Immutable 85.0°C Hard Stop Ceiling |
+    Host and inlet IDs are pseudonyms
   </div>
 </div>
 </body>
