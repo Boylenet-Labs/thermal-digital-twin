@@ -14,6 +14,7 @@ from typing import Any
 
 SIMULATION_LABEL: str = "SIMULATED_OFFLINE_NO_LIVE_CLEARANCE"
 HARD_STOP_CEILING_C: float = 85.0
+FRESHNESS_ABORT_CEILING_S: float = 240.0
 ELECTRICAL_CLEARANCE_STATUS: str = "NOT_GRANTED"
 LIVE_MUTATIONS: int = 0
 
@@ -70,6 +71,17 @@ def require_hard_stop_ceiling(hard_stop_c: float) -> float:
         raise ThermalSafetyError(
             f"hard_stop_c={val:.2f} C exceeds immutable hardware ceiling "
             f"{HARD_STOP_CEILING_C:.1f} C; weakening the 85 C ceiling is forbidden"
+        )
+    return val
+
+
+def require_freshness_abort_ceiling(freshness_abort_s: float) -> float:
+    """Enforce that no configuration may weaken the 240.0 s telemetry freshness abort ceiling."""
+    val = require_positive(freshness_abort_s, "freshness_abort_s")
+    if val > FRESHNESS_ABORT_CEILING_S:
+        raise ThermalSafetyError(
+            f"freshness_abort_s={val:.2f} s exceeds immutable freshness ceiling "
+            f"{FRESHNESS_ABORT_CEILING_S:.1f} s; weakening the 240 s freshness abort is forbidden"
         )
     return val
 

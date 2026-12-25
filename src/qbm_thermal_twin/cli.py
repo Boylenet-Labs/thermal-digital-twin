@@ -8,6 +8,7 @@ import pathlib
 import sys
 from collections.abc import Sequence
 
+from .cadence_hysteresis import compare_60s_vs_120s_cadence
 from .calibration import run_full_calibration_and_lono_cv
 from .reporting import build_json_report, render_html_report, render_markdown_memo
 from .safety import SIMULATION_LABEL, ThermalSafetyError, dumps_strict_json
@@ -89,6 +90,38 @@ def _cmd_report(args: argparse.Namespace, parser: argparse.ArgumentParser) -> in
     print(f"  JSON: {json_path}")
     print(f"  MEMO: {md_path}")
     print(f"  HTML: {html_path}")
+    return 0
+
+
+def _cmd_cadence_sim(args: argparse.Namespace) -> int:
+    report = compare_60s_vs_120s_cadence(
+        duration_s=args.duration_s,
+        dt_s=args.dt_s,
+        slow_poll_duration_s=args.slow_poll_s,
+        nominal_poll_duration_s=args.nominal_poll_s,
+    )
+    if args.duration_s >= 30.0:
+        overload = report.cadence_60s_overload_85c_control
+        if not overload.breached_85c or overload.abort_reason != "THERMAL_85C_ABORT":
+            raise ThermalSafetyError(
+                "Overload 85.0 C negative control failed to abort "
+                f"(breached_85c={overload.breached_85c}, abort_reason={overload.abort_reason!r}); "
+                "refusing to emit fail-open simulation output"
+            )
+    payload = dumps_strict_json(report.to_dict())
+    if args.output:
+        out_path = pathlib.Path(args.output)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(payload, encoding="utf-8")
+        print(
+            f"[cadence-sim] {SIMULATION_LABEL} | wrote {out_path} | "
+            f"60s peak_age={report.cadence_60s_back_to_back_68s.peak_telemetry_age_s:.1f}s "
+            f"(abort={report.cadence_60s_back_to_back_68s.abort_reason}) vs "
+            f"120s peak_age={report.cadence_120s_back_to_back_68s.peak_telemetry_age_s:.1f}s "
+            f"(abort={report.cadence_120s_back_to_back_68s.abort_reason})"
+        )
+    else:
+        print(payload, end="")
     return 0
 
 
@@ -176,6 +209,44 @@ def build_parser() -> argparse.ArgumentParser:
         help="RK4 time step [s] during final prediction/LONO evaluation (default 1.0).",
     )
     p_rep.set_defaults(func=_cmd_report)
+
+    p_cad = sub.add_parser(
+        "cadence-sim",
+        help=(
+            "Run the offline 60 s vs 120 s telemetry cadence and progressive concurrency "
+            "(24 -> 28 -> 32) thermal hysteresis comparison suite."
+        ),
+    )
+    p_cad.add_argument(
+        "--output",
+        default=None,
+        help="Optional output path for strict JSON summary (prints to stdout if omitted).",
+    )
+    p_cad.add_argument(
+        "--duration-s",
+        type=float,
+        default=900.0,
+        help="Baseline simulation horizon [s] (default 900.0).",
+    )
+    p_cad.add_argument(
+        "--dt-s",
+        type=float,
+        default=1.0,
+        help="RK4 integration time step [s] (default 1.0).",
+    )
+    p_cad.add_argument(
+        "--slow-poll-s",
+        type=float,
+        default=68.0,
+        help="Injected back-to-back slow-poll timeout duration [s] (default 68.0).",
+    )
+    p_cad.add_argument(
+        "--nominal-poll-s",
+        type=float,
+        default=4.0,
+        help="Healthy telemetry poll latency [s] (default 4.0).",
+    )
+    p_cad.set_defaults(func=_cmd_cadence_sim)
     return parser
 
 
