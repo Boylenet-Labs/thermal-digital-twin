@@ -640,7 +640,7 @@ def default_scenario_specs() -> tuple[ScenarioSpec, ...]:
         ScenarioSpec(
             scenario_id="locked_1680_q74_burst",
             group="a_locked_pwm128_1680rpm",
-            label="Locked 1680 RPM — Q74 PR#996 C=16 Burst (bm-qbm01)",
+            label="Locked 1680 RPM — Q74 C=16 Burst (qbm-05)",
             concurrency="C=16 (Q74 trip)",
             waveform_key="Q74_BURST",
             fan_mode="locked_1680",
@@ -701,7 +701,7 @@ def default_scenario_specs() -> tuple[ScenarioSpec, ...]:
         ScenarioSpec(
             scenario_id="ref_locked_5600_q74_burst",
             group="reference_locked_5600rpm",
-            label="Ref Locked 5600 RPM — Q74 PR#996 Burst counterfactual",
+            label="Ref Locked 5600 RPM — Q74 Burst counterfactual",
             concurrency="C=16 (Q74 trip)",
             waveform_key="Q74_BURST",
             fan_mode="locked_5600",

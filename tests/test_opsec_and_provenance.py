@@ -1,4 +1,4 @@
-"""Public-release OPSEC, provenance verification (B1/B2), and HTML label safety (B3) tests."""
+"""Public-release OPSEC, provenance verification, and HTML label safety tests."""
 
 from __future__ import annotations
 
@@ -10,11 +10,17 @@ import re
 import pytest
 
 from qbm_thermal_twin.calibration import run_full_calibration_and_lono_cv
+from qbm_thermal_twin.cli import main as cli_main
 from qbm_thermal_twin.reporting import render_html_report
 from qbm_thermal_twin.safety import ThermalSafetyError
 from qbm_thermal_twin.scenarios import run_scenario_suite
 from qbm_thermal_twin.telemetry import (
     BUNDLED_SNAPSHOT_PATH,
+    INLET_IDS,
+    QBM_HOSTS,
+    RECEIPT_LAYOUT,
+    QbmTelemetryDataset,
+    _make_pseudonymizer,
     extract_real_telemetry_from_disk,
     load_bundled_telemetry,
     parse_q74_breach_temps_from_reason,
@@ -33,7 +39,43 @@ _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 _UUID_RE = re.compile(
     r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.IGNORECASE
 )
-_DOT_TAG_RE = re.compile(r"DOT" + r"139", re.IGNORECASE)
+_OCTET_TAG_RE = re.compile(r"\bDOT\d{1,3}\b", re.IGNORECASE)
+
+# Internal-identifier denylist. Every pattern is a generic shape, so this file never has to
+# spell out a real hostname, unit name, or campaign directory.
+_INTERNAL_IDENTIFIER_RES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("bare_metal_host", re.compile(r"(?<![A-Za-z0-9])bm-[a-z0-9]+", re.IGNORECASE)),
+    ("numbered_node_host", re.compile(r"node[-_]?\d+", re.IGNORECASE)),
+    ("hypervisor_host", re.compile(r"esxi[-_]?\d+", re.IGNORECASE)),
+    ("unprefixed_host_suffix", re.compile(r"qbm_?0\d", re.IGNORECASE)),
+    ("internal_unit_name", re.compile(r"(?<![A-Za-z0-9])bd[-_][a-z0-9]+", re.IGNORECASE)),
+    (
+        "ci_run_or_pr_ref",
+        re.compile(
+            r"runs?(?:[ _]?id)?\W{0,3}\d{8,}|\bPR\s*`?#\s*\d+|\bpull/\d+", re.IGNORECASE
+        ),
+    ),
+    ("campaign_name", re.compile(r"(?<![A-Za-z0-9])wave[-_]?\d", re.IGNORECASE)),
+    ("review_comment_tag", re.compile(r"(?:Advisory|Blocker)\s*\d", re.IGNORECASE)),
+    (
+        "campaign_receipt_dir",
+        re.compile(
+            r"(?<![A-Za-z0-9])q\d{2}_(?:\d_)?(?:[a-z0-9]+_)*?(?:\d{4}Z|fan_rollout)",
+            re.IGNORECASE,
+        ),
+    ),
+)
+
+
+def _repo_files() -> list[pathlib.Path]:
+    return [
+        p
+        for p in sorted(REPO_ROOT.rglob("*"))
+        if ".git" not in p.parts
+        and p.is_file()
+        and p.name not in FORBIDDEN_CACHE_NAMES
+        and p.suffix not in {".pyc", ".pyo"}
+    ]
 
 
 def test_no_residual_cache_dirs_or_bytecode() -> None:
@@ -48,11 +90,7 @@ def test_no_residual_cache_dirs_or_bytecode() -> None:
 
 def test_repo_files_free_of_opsec_leaks() -> None:
     hits: list[str] = []
-    for p in sorted(REPO_ROOT.rglob("*")):
-        if ".git" in p.parts or not p.is_file():
-            continue
-        if p.name in FORBIDDEN_CACHE_NAMES or p.suffix in {".pyc", ".pyo"}:
-            continue
+    for p in _repo_files():
         text = p.read_text(encoding="utf-8")
         rel = str(p.relative_to(REPO_ROOT))
         for label, rx in (
@@ -60,7 +98,7 @@ def test_repo_files_free_of_opsec_leaks() -> None:
             ("rfc1918_ip", _RFC1918_RE),
             ("email", _EMAIL_RE),
             ("uuid", _UUID_RE),
-            ("dot_tag", _DOT_TAG_RE),
+            ("octet_tag", _OCTET_TAG_RE),
         ):
             m = rx.search(text)
             if m is not None:
@@ -68,10 +106,56 @@ def test_repo_files_free_of_opsec_leaks() -> None:
     assert hits == [], f"OPSEC violations found: {hits}"
 
 
+def test_repo_free_of_internal_identifiers() -> None:
+    files = _repo_files()
+    assert BUNDLED_SNAPSHOT_PATH in files  # the scan really covers the data snapshot
+    hits: list[str] = []
+    for p in files:
+        rel = str(p.relative_to(REPO_ROOT))
+        haystack = f"{rel}\n{p.read_text(encoding='utf-8')}"
+        for label, rx in _INTERNAL_IDENTIFIER_RES:
+            m = rx.search(haystack)
+            if m is not None:
+                hits.append(f"{rel}: {label} ({m.group(0)!r})")
+    assert hits == [], f"Internal identifiers found: {hits}"
+
+
+@pytest.mark.parametrize(
+    ("label", "sample"),
+    [
+        ("bare_metal_host", "bm-" + "synthetic01"),
+        ("numbered_node_host", "host node" + "99__campaign"),
+        ("hypervisor_host", "esx" + "i09=-3.0"),
+        ("internal_unit_name", "bd-" + "synthetic-guard.service"),
+        ("ci_run_or_pr_ref", "(run " + "12345678901)"),
+        ("ci_run_or_pr_ref", "PR `#" + "1234`"),
+        ("ci_run_or_pr_ref", "actions/runs/" + "12345678901"),
+        ("ci_run_or_pr_ref", "pull/" + "1234"),
+        ("unprefixed_host_suffix", "qbm" + "09 86C"),
+        ("campaign_name", "--wave" + "9-dir"),
+        ("review_comment_tag", "Reviewer Blocker " + "7"),
+        ("campaign_receipt_dir", "q99_" + "synthetic_stage_0000Z/x.json"),
+        ("campaign_receipt_dir", "q99_" + "fan_rollout/x.json"),
+    ],
+)
+def test_internal_identifier_denylist_positive_controls(label: str, sample: str) -> None:
+    assert dict(_INTERNAL_IDENTIFIER_RES)[label].search(sample) is not None
+
+
+def test_denylist_and_generic_scanners_controls() -> None:
+    public = "qbm-01 inlet-01 2-node 8-node LONO fleet-thermal-guard.service q75_phase2_fans"
+    assert not any(rx.search(public) for _, rx in _INTERNAL_IDENTIFIER_RES)
+    assert _OCTET_TAG_RE.search("host DOT" + "7") is not None
+    assert _RFC1918_RE.search("addr 10." + "0.0.1") is not None
+    assert _RFC1918_RE.search("addr 192." + "0.2.1") is None
+
+
 def test_snapshot_source_provenance_uses_basenames_only() -> None:
     doc = json.loads(BUNDLED_SNAPSHOT_PATH.read_text(encoding="utf-8"))
     sp = doc["source_provenance"]
     for key, val in sp.items():
+        if key == "pseudonymization":
+            continue
         if key == "power_telemetry_logs":
             assert isinstance(val, list)
             for item in val:
@@ -80,38 +164,41 @@ def test_snapshot_source_provenance_uses_basenames_only() -> None:
         else:
             path_val = str(val["path"])
             assert "/" not in path_val and "\\" not in path_val
-    # Opus Advisory 2: redacted basename on Phase 2 fan rollout receipt is explicitly flagged
-    assert sp["q75_phase2_fans"]["filename_redacted"] is True
-    assert "redacted" in str(sp["q75_phase2_fans"]["note"]).lower()
+    # Redacted receipt basenames and the identifier pseudonymization are explicitly flagged
+    for key in ("q75_phase2_fans", "f1_c1_receipt"):
+        assert sp[key]["filename_redacted"] is True
+        assert "redacted" in str(sp[key]["note"]).lower()
+    assert sp["pseudonymization"]["applied"] is True
+    assert "pseudonym" in str(sp["pseudonymization"]["note"]).lower()
 
 
 def test_parse_q74_breach_temps_from_reason_valid_and_fail_closed() -> None:
     good = (
         "PERSISTENT_48_GUARD_BREACH:"
-        "['node17_TEMP_85.0C>=85.0C', 'bm-qbm01_TEMP_90.0C>=85.0C', 'bm-qbm02_TEMP_86.0C>=85.0C']"
+        "['qbm-04_TEMP_85.0C>=85.0C', 'qbm-05_TEMP_90.0C>=85.0C', 'qbm-06_TEMP_86.0C>=85.0C']"
     )
     assert parse_q74_breach_temps_from_reason(good) == {
-        "node17": 85.0,
-        "bm-qbm01": 90.0,
-        "bm-qbm02": 86.0,
+        "qbm-04": 85.0,
+        "qbm-05": 90.0,
+        "qbm-06": 86.0,
     }
     for bad in (
         "STALE_ILO5_JSON_PAYLOAD",
         "",
         "PERSISTENT_48_GUARD_BREACH:[]",
         "PERSISTENT_48_GUARD_BREACH:['unknown-host_TEMP_91.0C>=85.0C']",
-        "PERSISTENT_48_GUARD_BREACH:['node17_TEMP_84.9C>=85.0C']",
-        "PERSISTENT_48_GUARD_BREACH:['node17_TEMP_85.0C>=85.0C', 'node17_TEMP_86.0C>=85.0C']",
-        "PERSISTENT_48_GUARD_BREACH:['node17_TEMP_85.0C>=85.0C'] trailing_junk",
-        "PERSISTENT_48_GUARD_BREACH:['node17_TEMP_85.0C>=85.0C', 'GARBAGE']",
+        "PERSISTENT_48_GUARD_BREACH:['qbm-04_TEMP_84.9C>=85.0C']",
+        "PERSISTENT_48_GUARD_BREACH:['qbm-04_TEMP_85.0C>=85.0C', 'qbm-04_TEMP_86.0C>=85.0C']",
+        "PERSISTENT_48_GUARD_BREACH:['qbm-04_TEMP_85.0C>=85.0C'] trailing_junk",
+        "PERSISTENT_48_GUARD_BREACH:['qbm-04_TEMP_85.0C>=85.0C', 'GARBAGE']",
     ):
         with pytest.raises(ThermalSafetyError):
             parse_q74_breach_temps_from_reason(bad)
 
 
 def test_extract_fails_closed_on_overwritten_heartbeat(tmp_path: pathlib.Path) -> None:
-    """Regression test for Opus Advisory 1: heartbeat SHA-256 and UTC timestamp are pinned."""
-    wave6 = tmp_path / "wave6"
+    """Regression test: heartbeat SHA-256 and UTC timestamp are pinned."""
+    receipts = tmp_path / "receipts"
     power = tmp_path / "power"
     env = tmp_path / "operating_envelope_v1.json"
     power.mkdir()
@@ -122,8 +209,8 @@ def test_extract_fails_closed_on_overwritten_heartbeat(tmp_path: pathlib.Path) -
             "recontained_utc": "2026-12-25T05:22:32Z",
             "reason": (
                 "PERSISTENT_48_GUARD_BREACH:"
-                "['node17_TEMP_85.0C>=85.0C', 'bm-qbm01_TEMP_90.0C>=85.0C', "
-                "'bm-qbm02_TEMP_86.0C>=85.0C']"
+                "['qbm-04_TEMP_85.0C>=85.0C', 'qbm-05_TEMP_90.0C>=85.0C', "
+                "'qbm-06_TEMP_86.0C>=85.0C']"
             ),
             "kill_internal_s": 15.045,
             "clean_f1_zero": True,
@@ -135,24 +222,24 @@ def test_extract_fails_closed_on_overwritten_heartbeat(tmp_path: pathlib.Path) -
     overwritten_hb_sha = hashlib.sha256(overwritten_hb.encode("utf-8")).hexdigest()
 
     rel_receipts: dict[str, str] = {
-        "q74_mono16_bd32_and_fans_0212Z/Q74_48_RECONTAINMENT_RECEIPT.json": rec_payload,
-        "q74_mono16_bd32_and_fans_0212Z/PERSISTENT_48_GUARD_HEARTBEAT.json": overwritten_hb,
-        "q74_mono16_bd32_and_fans_0212Z/Q74_48_ACTIVATION_RECEIPT.json": "{}",
-        "q75_fan_rollout/PHASE2_COHORT_AND_8QBM_RECEIPT.json": '{"hosts": []}',
-        "q68_1_stage_g_c4_split_0043Z/Q68_1_STAGE_G_C4_TRACE.json": "{}",
-        "q70_stage_g_c8_all_qbm_0108Z/Q70_C8_STAGE_G_TRACE.json": "{}",
-        "q71_stage_g_c16_all_qbm_0127Z/Q71_C16_STAGE_G_TRACE.json": "{}",
-        "q62_1_live_f1_f2_soak_0023Z/q60_3_stage_f1_node5_c1_receipt.json": "{}",
+        RECEIPT_LAYOUT["q74_recontainment"]: rec_payload,
+        RECEIPT_LAYOUT["q74_heartbeat"]: overwritten_hb,
+        RECEIPT_LAYOUT["q74_activation"]: "{}",
+        RECEIPT_LAYOUT["q75_phase2_fans"]: '{"hosts": []}',
+        RECEIPT_LAYOUT["q69_c4_trace"]: "{}",
+        RECEIPT_LAYOUT["q70_c8_trace"]: "{}",
+        RECEIPT_LAYOUT["q71_c16_trace"]: "{}",
+        RECEIPT_LAYOUT["f1_c1_receipt"]: "{}",
     }
     for rel, raw in rel_receipts.items():
-        fp = wave6 / rel
+        fp = receipts / rel
         fp.parent.mkdir(parents=True, exist_ok=True)
         fp.write_text(raw, encoding="utf-8")
 
     # Even with a valid recontainment receipt, an overwritten heartbeat fails closed on SHA-256
     with pytest.raises(ThermalSafetyError, match="heartbeat receipt SHA-256 mismatch"):
         extract_real_telemetry_from_disk(
-            wave6,
+            receipts,
             power,
             env,
             expected_recontainment_sha256=rec_sha,
@@ -161,7 +248,7 @@ def test_extract_fails_closed_on_overwritten_heartbeat(tmp_path: pathlib.Path) -
     # Even if SHA-256 matches, a wrong heartbeat_utc fails closed on timestamp mismatch
     with pytest.raises(ThermalSafetyError, match="heartbeat receipt timestamp mismatch"):
         extract_real_telemetry_from_disk(
-            wave6,
+            receipts,
             power,
             env,
             expected_recontainment_sha256=rec_sha,
@@ -170,34 +257,212 @@ def test_extract_fails_closed_on_overwritten_heartbeat(tmp_path: pathlib.Path) -
 
 
 def test_extract_fails_closed_on_overwritten_receipt(tmp_path: pathlib.Path) -> None:
-    wave6 = tmp_path / "wave6"
+    receipts = tmp_path / "receipts"
     power = tmp_path / "power"
     env = tmp_path / "operating_envelope_v1.json"
     power.mkdir()
     env.write_text("{}", encoding="utf-8")
 
     rel_receipts = {
-        "q74_mono16_bd32_and_fans_0212Z/Q74_48_RECONTAINMENT_RECEIPT.json": {
+        RECEIPT_LAYOUT["q74_recontainment"]: {
             "recontained_utc": "2026-12-25T06:36:10Z",
             "reason": "STALE_ILO5_JSON_PAYLOAD",
             "kill_internal_s": 0.0,
             "clean_f1_zero": True,
         },
-        "q74_mono16_bd32_and_fans_0212Z/PERSISTENT_48_GUARD_HEARTBEAT.json": {},
-        "q74_mono16_bd32_and_fans_0212Z/Q74_48_ACTIVATION_RECEIPT.json": {},
-        "q75_fan_rollout/PHASE2_COHORT_AND_8QBM_RECEIPT.json": {"hosts": []},
-        "q68_1_stage_g_c4_split_0043Z/Q68_1_STAGE_G_C4_TRACE.json": {},
-        "q70_stage_g_c8_all_qbm_0108Z/Q70_C8_STAGE_G_TRACE.json": {},
-        "q71_stage_g_c16_all_qbm_0127Z/Q71_C16_STAGE_G_TRACE.json": {},
-        "q62_1_live_f1_f2_soak_0023Z/q60_3_stage_f1_node5_c1_receipt.json": {},
+        RECEIPT_LAYOUT["q74_heartbeat"]: {},
+        RECEIPT_LAYOUT["q74_activation"]: {},
+        RECEIPT_LAYOUT["q75_phase2_fans"]: {"hosts": []},
+        RECEIPT_LAYOUT["q69_c4_trace"]: {},
+        RECEIPT_LAYOUT["q70_c8_trace"]: {},
+        RECEIPT_LAYOUT["q71_c16_trace"]: {},
+        RECEIPT_LAYOUT["f1_c1_receipt"]: {},
     }
     for rel, payload in rel_receipts.items():
-        fp = wave6 / rel
+        fp = receipts / rel
         fp.parent.mkdir(parents=True, exist_ok=True)
         fp.write_text(json.dumps(payload), encoding="utf-8")
 
     with pytest.raises(ThermalSafetyError, match="SHA-256 mismatch"):
-        extract_real_telemetry_from_disk(wave6, power, env)
+        extract_real_telemetry_from_disk(receipts, power, env)
+
+
+_RAW_HOSTS = tuple(f"rawhost-{c}" for c in "abcdefgh")
+_RAW_INLETS = tuple(f"rawprobe-{c}" for c in "abcd")
+_ALIASES = dict(zip(_RAW_HOSTS + _RAW_INLETS, QBM_HOSTS + INLET_IDS, strict=True))
+
+
+def _write_synthetic_campaign(root: pathlib.Path) -> dict[str, str]:
+    """Write minimal synthetic receipts that use raw (non-public) identifiers."""
+    inlets = dict(zip(_RAW_INLETS, (99.0, 23.0, 25.0, 26.0), strict=True))
+    temps = {h: {"max_temp_c": 60.0} for h in _RAW_HOSTS}
+    breach = f"['{_RAW_HOSTS[4]}_TEMP_90.0C>=85.0C']"
+    trace = [{"ts_utc": "2026-12-25T01:00:00Z", "hosts": temps}]
+    fan_hosts = [
+        {
+            "role": "qbm",
+            "host": h,
+            "completed_utc": "2026-12-25T01:00:00Z",
+            "pre": {"fan_ctrl_ovrd": "Enabled", "pwm1": 255, "rpm": 5600, "max_temp_c": 50.0},
+            "post": {
+                "fan_ctrl_ovrd": "Disabled",
+                "pwm1": 128,
+                "rpm": 1680,
+                "max_temp_c": 60.0,
+                "uptime": f"{h} up 1 minute",
+            },
+        }
+        for h in _RAW_HOSTS
+    ]
+    docs: dict[str, object] = {
+        "q74_recontainment": {
+            "recontained_utc": "2026-12-25T05:22:32Z",
+            "reason": "PERSISTENT_48_GUARD_BREACH:" + breach,
+            "kill_internal_s": 15.0,
+            "clean_f1_zero": True,
+        },
+        "q74_heartbeat": {
+            "heartbeat_utc": "2026-12-25T05:21:59Z",
+            "dell_hosts": temps,
+            "esxi_inlets_c": inlets,
+        },
+        "q74_activation": {
+            "post_telemetry": {
+                "ts_utc": "2026-12-25T03:31:24Z",
+                "hosts": temps,
+                "esxi_inlets_c": inlets,
+            }
+        },
+        "q75_phase2_fans": {"hosts": fan_hosts},
+        "q69_c4_trace": trace,
+        "q70_c8_trace": trace,
+        "q71_c16_trace": trace,
+        "f1_c1_receipt": {
+            "samples": [{"utc": "2026-12-25T00:30:00Z", "hosts": temps, "esxi_inlet_c": inlets}]
+        },
+    }
+    shas: dict[str, str] = {}
+    for key, rel in RECEIPT_LAYOUT.items():
+        fp = root / "receipts" / rel
+        fp.parent.mkdir(parents=True, exist_ok=True)
+        raw = json.dumps(docs[key]).encode("utf-8")
+        fp.write_bytes(raw)
+        shas[key] = hashlib.sha256(raw).hexdigest()
+
+    (root / "power").mkdir()
+    watts = {h: {"power_watts": 40.0, "psys_watts": 60.0} for h in _RAW_HOSTS}
+    trip_stamps = ("21:49", "22:01", "22:13", "22:25", "22:37", "22:49")
+    stamps = ("00:30:00", "01:00:00", "01:10:00", "01:30:00", *(f"05:{m}" for m in trip_stamps))
+    (root / "power" / "power_telemetry.jsonl").write_text(
+        "".join(
+            json.dumps({"timestamp_utc": f"2026-12-25T{t}Z", "hosts": watts}) + "\n"
+            for t in stamps
+        ),
+        encoding="utf-8",
+    )
+    (root / "envelope.json").write_text("{}", encoding="utf-8")
+    return shas
+
+
+def test_extract_applies_private_aliases_and_fails_closed_without_them(
+    tmp_path: pathlib.Path,
+) -> None:
+    shas = _write_synthetic_campaign(tmp_path)
+
+    def _extract(aliases: dict[str, str] | None) -> QbmTelemetryDataset:
+        return extract_real_telemetry_from_disk(
+            tmp_path / "receipts",
+            tmp_path / "power",
+            tmp_path / "envelope.json",
+            expected_recontainment_sha256=shas["q74_recontainment"],
+            expected_heartbeat_sha256=shas["q74_heartbeat"],
+            host_aliases=aliases,
+        )
+
+    ds = _extract(_ALIASES)
+    dumped = json.dumps(ds.to_dict())
+    assert "rawhost" not in dumped and "rawprobe" not in dumped
+    assert [h.host for h in ds.q74_trip_hosts] == list(QBM_HOSTS)
+    assert ds.q74_trip_summary["breaching_hosts"] == {"qbm-05": 90.0}
+    assert list(ds.q74_trip_summary["esxi_inlets_052159z_c"]) == list(INLET_IDS)
+    # The faulty probe is quarantined by pseudonym even when its reading looks positive
+    assert ds.q74_trip_summary["valid_inlet_proxy_052159z_c"] == 24.67
+    assert ds.source_provenance["pseudonymization"]["applied"] is True
+    assert ds.source_provenance["q74_heartbeat"]["sha256"] == shas["q74_heartbeat"]
+
+    with pytest.raises(ThermalSafetyError, match="Unknown host"):
+        _extract(None)
+    without_probe = {k: v for k, v in _ALIASES.items() if k != _RAW_INLETS[0]}
+    with pytest.raises(ThermalSafetyError, match="Unknown inlet sensor"):
+        _extract(without_probe)
+    without_host = {k: v for k, v in _ALIASES.items() if k != _RAW_HOSTS[0]}
+    with pytest.raises(ThermalSafetyError, match="Unknown qbm host"):
+        _extract(without_host)
+    for bad in (
+        {**_ALIASES, _RAW_HOSTS[0]: "qbm-02"},
+        {**_ALIASES, _RAW_HOSTS[0]: "not-a-pseudonym"},
+        {"": "qbm-01"},
+    ):
+        with pytest.raises(ThermalSafetyError, match="one-to-one"):
+            _extract(bad)
+
+
+def test_extract_rejects_surviving_raw_identifier(tmp_path: pathlib.Path) -> None:
+    shas = _write_synthetic_campaign(tmp_path)
+    leaky = tmp_path / f"{_RAW_HOSTS[0].upper()}_envelope.json"
+    leaky.write_text("{}", encoding="utf-8")
+    with pytest.raises(ThermalSafetyError, match="survived pseudonymization"):
+        extract_real_telemetry_from_disk(
+            tmp_path / "receipts",
+            tmp_path / "power",
+            leaky,
+            expected_recontainment_sha256=shas["q74_recontainment"],
+            expected_heartbeat_sha256=shas["q74_heartbeat"],
+            host_aliases=_ALIASES,
+        )
+
+
+def test_pseudonymizer_matches_whole_names_only_and_rejects_collisions() -> None:
+    rewrite = _make_pseudonymizer({"h1": "qbm-01", "h1_b": "qbm-02", "h10": "qbm-03"})
+    assert rewrite(["h1_TEMP", "h1_b", "h10", "h1x", "xh1", "h1-mgmt"]) == [
+        "qbm-01_TEMP",
+        "qbm-02",
+        "qbm-03",
+        "h1x",
+        "xh1",
+        "h1-mgmt",
+    ]
+    with pytest.raises(ThermalSafetyError, match="collide"):
+        rewrite({"h1": 1, "qbm-01": 2})
+
+
+@pytest.mark.parametrize("command", [["extract"], ["report", "--from-disk"]])
+def test_cli_passes_host_aliases_to_extractor(
+    command: list[str], tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    alias = tmp_path / "aliases.json"
+    alias.write_text(json.dumps(_ALIASES), encoding="utf-8")
+    seen: list[object] = []
+
+    def _capture(*_args: object, **kwargs: object) -> None:
+        seen.append(kwargs["host_aliases"])
+        raise ThermalSafetyError("stop after capture")
+
+    monkeypatch.setattr("qbm_thermal_twin.cli.extract_real_telemetry_from_disk", _capture)
+    argv = [*command, "--receipts-dir", str(tmp_path), "--power-dir", str(tmp_path)]
+    argv += ["--envelope-json", str(alias), "--host-alias-json", str(alias)]
+    with pytest.raises(ThermalSafetyError, match="stop after capture"):
+        cli_main(argv)
+    assert seen == [_ALIASES]
+
+
+def test_cli_rejects_malformed_host_alias_json(tmp_path: pathlib.Path) -> None:
+    alias = tmp_path / "aliases.json"
+    alias.write_text('["not", "an", "object"]', encoding="utf-8")
+    argv = ["extract", "--receipts-dir", str(tmp_path), "--power-dir", str(tmp_path)]
+    argv += ["--envelope-json", str(alias), "--output", str(tmp_path / "out.json")]
+    with pytest.raises(ThermalSafetyError, match="JSON object"):
+        cli_main([*argv, "--host-alias-json", str(alias)])
 
 
 def test_html_report_avoids_unsafe_safe_labels_and_tightens_csp() -> None:

@@ -3,6 +3,7 @@
 All measurements are extracted strictly read-only from existing on-disk receipts
 and ``power_telemetry.jsonl*`` logs. Every unavailable, censored, or proxied
 quantity is explicitly marked as missing/unmeasured — zero fabricated telemetry.
+Host and inlet-sensor identifiers are public pseudonyms (``qbm-NN`` / ``inlet-NN``).
 """
 
 from __future__ import annotations
@@ -12,21 +13,47 @@ import hashlib
 import json
 import pathlib
 import re
+from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass
 from typing import Any
 
 from .safety import HARD_STOP_CEILING_C, ThermalSafetyError, dumps_strict_json, require_finite
 
 QBM_HOSTS: tuple[str, ...] = (
-    "node5",
-    "node6",
-    "node15",
-    "node17",
-    "bm-qbm01",
-    "bm-qbm02",
-    "bm-qbm03",
-    "node3",
+    "qbm-01",
+    "qbm-02",
+    "qbm-03",
+    "qbm-04",
+    "qbm-05",
+    "qbm-06",
+    "qbm-07",
+    "qbm-08",
 )
+INLET_IDS: tuple[str, ...] = ("inlet-01", "inlet-02", "inlet-03", "inlet-04")
+FAULTY_INLET_ID = "inlet-01"
+
+PSEUDONYMIZATION_PROVENANCE: dict[str, Any] = {
+    "applied": True,
+    "host_ids": "qbm-01..qbm-08",
+    "inlet_sensor_ids": "inlet-01..inlet-04",
+    "note": (
+        "Host and inlet-sensor identifiers are pseudonyms and internal CI run/PR numbers are "
+        "omitted for public release. Source SHA-256 digests and byte counts refer to the "
+        "original unpublished receipts, so they cannot be re-verified from this snapshot."
+    ),
+}
+
+# Generic relative layout expected under --receipts-dir (the envelope receipt is passed separately).
+RECEIPT_LAYOUT: dict[str, str] = {
+    "q74_recontainment": "q74_trip/Q74_48_RECONTAINMENT_RECEIPT.json",
+    "q74_heartbeat": "q74_trip/PERSISTENT_48_GUARD_HEARTBEAT.json",
+    "q74_activation": "q74_trip/Q74_48_ACTIVATION_RECEIPT.json",
+    "q75_phase2_fans": "fan_rollout/PHASE2_COHORT_AND_8QBM_RECEIPT.json",
+    "q69_c4_trace": "c4_trace/Q68_1_STAGE_G_C4_TRACE.json",
+    "q70_c8_trace": "c8_trace/Q70_C8_STAGE_G_TRACE.json",
+    "q71_c16_trace": "c16_trace/Q71_C16_STAGE_G_TRACE.json",
+    "f1_c1_receipt": "f1_soak/F1_C1_SOAK_RECEIPT.json",
+}
 
 BUNDLED_SNAPSHOT_PATH = pathlib.Path(__file__).resolve().parent / "data" / (
     "qbm1250_real_telemetry_snapshot.json"
@@ -89,6 +116,56 @@ def parse_q74_breach_temps_from_reason(reason: str) -> dict[str, float]:
     return parsed
 
 
+def _make_pseudonymizer(host_aliases: Mapping[str, str]) -> Callable[[Any], Any]:
+    """Build a fail-closed rewriter from raw on-disk identifiers to public pseudonyms.
+
+    The returned callable rewrites every dict key and string value of a decoded JSON document,
+    matching whole identifiers only. The raw-to-pseudonym mapping is supplied at run time and
+    is never stored in the dataset.
+    """
+    targets = list(host_aliases.values())
+    allowed = set(QBM_HOSTS) | set(INLET_IDS)
+    if (
+        "" in host_aliases
+        or any(t not in allowed for t in targets)
+        or len(set(targets)) != len(targets)
+    ):
+        raise ThermalSafetyError(
+            "host_aliases must map non-empty raw names one-to-one onto QBM_HOSTS / INLET_IDS"
+        )
+    if not host_aliases:
+        return lambda value: value
+    names = sorted(host_aliases, key=len, reverse=True)
+    pattern = re.compile(
+        r"(?<![A-Za-z0-9-])(?:" + "|".join(map(re.escape, names)) + r")(?![A-Za-z0-9-])"
+    )
+
+    def _rewrite(value: Any) -> Any:
+        if isinstance(value, str):
+            return pattern.sub(lambda m: host_aliases[m.group(0)], value)
+        if isinstance(value, list):
+            return [_rewrite(v) for v in value]
+        if isinstance(value, dict):
+            out = {_rewrite(k): _rewrite(v) for k, v in value.items()}
+            if len(out) != len(value):
+                raise ThermalSafetyError("host_aliases collide with identifiers already in data")
+            return out
+        return value
+
+    return _rewrite
+
+
+def _require_no_raw_identifiers(
+    dataset: QbmTelemetryDataset, host_aliases: Mapping[str, str]
+) -> None:
+    """Fail closed if any aliased raw name survives (any case, affix, or file basename)."""
+    dumped = dumps_strict_json(dataset.to_dict()).lower()
+    public = {i.lower() for i in (*QBM_HOSTS, *INLET_IDS)}
+    survivors = [raw for raw in host_aliases if raw.lower() not in public and raw.lower() in dumped]
+    if survivors:
+        raise ThermalSafetyError(f"Raw identifier(s) survived pseudonymization: {survivors}")
+
+
 def parse_utc_ts(ts_utc: str) -> float:
     """Parse an ISO-8601 UTC timestamp string into Unix epoch seconds."""
     return dt.datetime.fromisoformat(ts_utc.replace("Z", "+00:00")).timestamp()
@@ -103,11 +180,18 @@ def _sha256_file(path: pathlib.Path) -> str:
 
 
 def _valid_esxi_inlet_mean(inlets: dict[str, Any], default_c: float = 24.5) -> float:
-    """Average valid ESXi rack inlets (quarantining faulty esxi01=-3.0 C probe)."""
+    """Average valid ESXi rack inlets (quarantining faulty inlet-01=-3.0 C probe).
+
+    Fails closed on any sensor key outside ``INLET_IDS`` so that an unaliased raw identifier
+    can neither reach the dataset nor slip past the faulty-probe quarantine.
+    """
+    unknown = sorted(set(inlets) - set(INLET_IDS))
+    if unknown:
+        raise ThermalSafetyError(f"Unknown inlet sensor id(s) {unknown}; supply host_aliases")
     vals = [
         float(v)
         for k, v in inlets.items()
-        if k != "esxi01" and v is not None and float(v) > 0.0
+        if k != FAULTY_INLET_ID and v is not None and float(v) > 0.0
     ]
     return sum(vals) / len(vals) if vals else default_c
 
@@ -416,10 +500,10 @@ def _missing_telemetry_gaps() -> tuple[MissingTelemetryGap, ...]:
         MissingTelemetryGap(
             gap_id="MT-02",
             signal="Exact 05:22:15Z/05:22:32Z temps for 5 non-breaching QBMs "
-            "(node5, node6, node15, bm-qbm03, node3)",
+            "(qbm-01, qbm-02, qbm-03, qbm-07, qbm-08)",
             status="UNMEASURED_RIGHT_CENSORED_BELOW_85C",
             impact="Q74_48_RECONTAINMENT_RECEIPT.json logs only hosts >= 85.0 C "
-            "(node17=85.0, bm-qbm01=90.0, bm-qbm02=86.0).",
+            "(qbm-04=85.0, qbm-05=90.0, qbm-06=86.0).",
             handling_in_twin="Marked null/censored in host evidence; excluded from point MSE "
             "at 05:22:15Z rather than imputed.",
         ),
@@ -437,8 +521,8 @@ def _missing_telemetry_gaps() -> tuple[MissingTelemetryGap, ...]:
             signal="Direct per-QBM intake ambient probe and physical chassis temperature T_ch",
             status="UNMEASURED_PROXIED_BY_ESXI_INLET",
             impact="No direct thermal probe on QBM1250 shelf intake or chassis metal; "
-            "esxi01 inlet reads faulty -3.0 C, and Q69/Q70/Q71 traces omit inlet fields.",
-            handling_in_twin="esxi01=-3.0 C quarantined; T_amb uses mean of valid esxi02/03/04 "
+            "inlet-01 inlet reads faulty -3.0 C, and Q69/Q70/Q71 traces omit inlet fields.",
+            handling_in_twin="inlet-01=-3.0 C quarantined; T_amb uses mean of valid inlet-02/03/04 "
             "inlets (24.0-26.7 C) where logged and a fixed 24.0 C proxy for Q69/Q70/Q71; "
             "T_ch treated as an unobserved latent RC state.",
         ),
@@ -455,12 +539,12 @@ def _missing_telemetry_gaps() -> tuple[MissingTelemetryGap, ...]:
         ),
         MissingTelemetryGap(
             gap_id="MT-06",
-            signal="Intermediate QBM1250 RPM points (~3,200 & ~4,500 RPM) and bm-qbm01 pre-Phase2 "
+            signal="Intermediate QBM1250 RPM points (~3,200 & ~4,500 RPM) and qbm-05 pre-Phase2 "
             "5,600 RPM tach reading",
             status="UNMEASURED_INTERPOLATED_POWER_LAW",
             impact="Only pwm1=255 (~5,600 RPM) and pwm1=128 (~1,680 RPM) were measured on QBM1250; "
-            "bm-qbm01 was already FanCtrlOvrd=Disabled before Phase2 started.",
-            handling_in_twin="bm-qbm01 5600-RPM baseline is stored as rpm=null "
+            "qbm-05 was already FanCtrlOvrd=Disabled before Phase2 started.",
+            handling_in_twin="qbm-05 5600-RPM baseline is stored as rpm=null "
             "(rpm_measured=False) and imputed strictly inside each calibration/LONO training "
             "fold from measured training-fold hosts (full 7-host measured mean 5,601.71 RPM); "
             "intermediate RPMs follow power-law R_th(RPM) interpolation.",
@@ -478,7 +562,7 @@ def _missing_telemetry_gaps() -> tuple[MissingTelemetryGap, ...]:
 
 
 def extract_real_telemetry_from_disk(
-    wave6_dir: pathlib.Path,
+    receipts_dir: pathlib.Path,
     power_dir: pathlib.Path,
     envelope_json: pathlib.Path,
     *,
@@ -486,58 +570,43 @@ def extract_real_telemetry_from_disk(
     expected_recontainment_utc: str = PINNED_Q74_RECONTAINMENT_UTC,
     expected_heartbeat_sha256: str = PINNED_Q74_HEARTBEAT_SHA256,
     expected_heartbeat_utc: str = PINNED_Q74_HEARTBEAT_UTC,
+    host_aliases: Mapping[str, str] | None = None,
 ) -> QbmTelemetryDataset:
     """Read-only extraction of real Boylenet QBM1250 telemetry from local receipts & logs.
 
     All source directory/file paths are required explicit arguments (zero hardcoded
-    user paths). Stored provenance retains basenames and SHA-256 digests (the Phase 2
-    fan rollout receipt filename is redacted to ``PHASE2_COHORT_AND_8QBM_RECEIPT.json``;
-    flagged with ``filename_redacted=True`` in ``source_provenance``). Fails closed if
+    user paths); receipts under ``receipts_dir`` follow ``RECEIPT_LAYOUT``. ``host_aliases``
+    maps the raw host/inlet names found in the receipts onto ``QBM_HOSTS`` / ``INLET_IDS``;
+    SHA-256 pins are still checked against the unmodified files. Stored provenance retains
+    basenames and SHA-256 digests (the Phase 2 fan rollout and F1 soak receipts use generic
+    basenames, flagged with ``filename_redacted=True``). Fails closed if
     either the pinned Q74 recontainment receipt or the pinned Q74 pre-breach heartbeat
     SHA-256, timestamp, or breach reason does not match the recorded thermal incident.
     """
+    pseudonymize = _make_pseudonymizer(host_aliases or {})
     receipt_paths: dict[str, pathlib.Path] = {
-        "q74_recontainment": (
-            wave6_dir / "q74_mono16_bd32_and_fans_0212Z/Q74_48_RECONTAINMENT_RECEIPT.json"
-        ),
-        "q74_heartbeat": (
-            wave6_dir / "q74_mono16_bd32_and_fans_0212Z/PERSISTENT_48_GUARD_HEARTBEAT.json"
-        ),
-        "q74_activation": (
-            wave6_dir / "q74_mono16_bd32_and_fans_0212Z/Q74_48_ACTIVATION_RECEIPT.json"
-        ),
-        "q75_phase2_fans": (
-            wave6_dir / "q75_fan_rollout/PHASE2_COHORT_AND_8QBM_RECEIPT.json"
-        ),
-        "q69_c4_trace": (
-            wave6_dir / "q68_1_stage_g_c4_split_0043Z/Q68_1_STAGE_G_C4_TRACE.json"
-        ),
-        "q70_c8_trace": (
-            wave6_dir / "q70_stage_g_c8_all_qbm_0108Z/Q70_C8_STAGE_G_TRACE.json"
-        ),
-        "q71_c16_trace": (
-            wave6_dir / "q71_stage_g_c16_all_qbm_0127Z/Q71_C16_STAGE_G_TRACE.json"
-        ),
-        "f1_c1_receipt": (
-            wave6_dir / "q62_1_live_f1_f2_soak_0023Z/q60_3_stage_f1_node5_c1_receipt.json"
-        ),
-        "operating_envelope_v1": envelope_json,
+        key: receipts_dir / rel for key, rel in RECEIPT_LAYOUT.items()
     }
+    receipt_paths["operating_envelope_v1"] = envelope_json
 
     provenance_files: dict[str, Any] = {}
     docs: dict[str, Any] = {}
     for key, p in receipt_paths.items():
-        docs[key] = json.loads(p.read_text(encoding="utf-8"))
+        docs[key] = pseudonymize(json.loads(p.read_text(encoding="utf-8")))
         provenance_files[key] = {
             "path": p.name,
             "sha256": _sha256_file(p),
             "bytes": p.stat().st_size,
         }
-    provenance_files["q75_phase2_fans"]["filename_redacted"] = True
-    provenance_files["q75_phase2_fans"]["note"] = (
-        "Basename redacted for public release; SHA-256 digest matches the original "
-        "Phase 2 fan rollout receipt verbatim."
-    )
+    for key, label in (
+        ("q75_phase2_fans", "Phase 2 fan rollout receipt"),
+        ("f1_c1_receipt", "F1 C=1 soak receipt"),
+    ):
+        provenance_files[key]["filename_redacted"] = True
+        provenance_files[key]["note"] = (
+            "Basename redacted for public release; SHA-256 digest matches the original "
+            f"{label} verbatim."
+        )
 
     rec_sha = str(provenance_files["q74_recontainment"]["sha256"])
     if rec_sha != expected_recontainment_sha256:
@@ -583,7 +652,7 @@ def extract_real_telemetry_from_disk(
                 rec = json.loads(line)
                 ts = rec["timestamp_utc"]
                 if "2026-12-25T00:20:00Z" <= ts <= "2026-12-25T05:30:00Z":
-                    hosts = rec.get("hosts", {})
+                    hosts = pseudonymize(rec.get("hosts", {}))
                     pt_rows.append(
                         {
                             "ts": ts,
@@ -603,6 +672,7 @@ def extract_real_telemetry_from_disk(
         )
     pt_rows.sort(key=lambda r: r["t"])
     provenance_files["power_telemetry_logs"] = power_files_meta
+    provenance_files["pseudonymization"] = dict(PSEUDONYMIZATION_PROVENANCE)
 
     def _nearest_pt(ts_epoch: float, host: str) -> tuple[float | None, float | None]:
         best = min(pt_rows, key=lambda r: abs(r["t"] - ts_epoch))
@@ -640,6 +710,8 @@ def extract_real_telemetry_from_disk(
         if item["role"] != "qbm":
             continue
         h = str(item["host"])
+        if h not in QBM_HOSTS:
+            raise ThermalSafetyError(f"Unknown qbm host {h!r} in fan rollout; supply host_aliases")
         pre, post = item["pre"], item["post"]
         ts_c = str(item["completed_utc"])
         pkg_w, psys_w = _nearest_pt(parse_utc_ts(ts_c), h)
@@ -743,7 +815,7 @@ def extract_real_telemetry_from_disk(
         ),
         "esxi_inlets_052159z_c": q74_hb["esxi_inlets_c"],
         "valid_inlet_proxy_052159z_c": round(_valid_esxi_inlet_mean(q74_hb["esxi_inlets_c"]), 2),
-        "esxi01_inlet_quarantined": True,
+        "inlet_01_quarantined": True,
         "cohort_high_rpm_mean": cohort_high_rpm_mean,
         "cohort_high_rpm_imputation_note": (
             "Descriptive 7-host measured pwm1=255 mean only; NEVER used to pre-impute "
@@ -807,7 +879,7 @@ def extract_real_telemetry_from_disk(
     # Continuous 5,600 RPM campaign per host (Q69 -> Q70 -> Q71 stitched with real RAPL between)
     for h in QBM_HOSTS:
         obs_5600: list[tuple[str, float, str]] = []
-        if h in ("node5", "node6", "node15", "node17"):
+        if h in ("qbm-01", "qbm-02", "qbm-03", "qbm-04"):
             obs_5600.extend(
                 (r["ts_utc"], float(r["hosts"][h]["max_temp_c"]), "Q69_c4") for r in q69
             )
@@ -871,21 +943,21 @@ def extract_real_telemetry_from_disk(
             )
         )
 
-    # 4. External Holdout Episode: F1_c1 17.6-min long soak on node5 (never used in calibration!)
+    # 4. External Holdout Episode: F1_c1 17.6-min long soak on qbm-01 (never used in calibration!)
     f1_obs = [
-        (str(s["utc"]), float(s["hosts"]["node5"]["max_temp_c"]), "F1_c1")
+        (str(s["utc"]), float(s["hosts"]["qbm-01"]["max_temp_c"]), "F1_c1")
         for s in f1["samples"]
-        if s.get("hosts", {}).get("node5", {}).get("max_temp_c") is not None
+        if s.get("hosts", {}).get("qbm-01", {}).get("max_temp_c") is not None
     ]
     f1_amb_pts = [
         (parse_utc_ts(str(s["utc"])), _valid_esxi_inlet_mean(s["esxi_inlet_c"]))
         for s in f1["samples"]
     ]
-    rpm5_hi, rpm5_meas = rpm_high_map["node5"]
+    rpm5_hi, rpm5_meas = rpm_high_map["qbm-01"]
     holdout_episodes = (
         _build_episode(
-            episode_id="node5__f1_c1_external_holdout_5600rpm",
-            host="node5",
+            episode_id="qbm-01__f1_c1_external_holdout_5600rpm",
+            host="qbm-01",
             regime="5600_rpm_long_soak_holdout",
             rpm=rpm5_hi,
             rpm_measured=rpm5_meas,
@@ -937,8 +1009,8 @@ def extract_real_telemetry_from_disk(
     waveforms = {
         "C1": _extract_wf(
             "C=1",
-            "F1 (run 51693398110, 17.6 min single-host soak)",
-            "node5",
+            "F1 (17.6 min single-host soak)",
+            "qbm-01",
             1,
             1,
             "2026-12-25T00:23:00Z",
@@ -946,8 +1018,8 @@ def extract_real_telemetry_from_disk(
         ),
         "C4": _extract_wf(
             "C=4",
-            "Q69 (run 51698004146, 4 QBMs x 1 slot, hottest host node17)",
-            "node17",
+            "Q69 (4 QBMs x 1 slot, hottest host qbm-04)",
+            "qbm-04",
             4,
             1,
             "2026-12-25T00:58:40Z",
@@ -955,8 +1027,8 @@ def extract_real_telemetry_from_disk(
         ),
         "C8": _extract_wf(
             "C=8",
-            "Q70 (run 51699434513, 8 QBMs x 1 slot, hottest host bm-qbm01)",
-            "bm-qbm01",
+            "Q70 (8 QBMs x 1 slot, hottest host qbm-05)",
+            "qbm-05",
             8,
             1,
             "2026-12-25T01:09:40Z",
@@ -964,8 +1036,8 @@ def extract_real_telemetry_from_disk(
         ),
         "C16": _extract_wf(
             "C=16",
-            "Q71 (run 51701941505, 8 QBMs x 2 slots, hottest host node17)",
-            "node17",
+            "Q71 (8 QBMs x 2 slots, hottest host qbm-04)",
+            "qbm-04",
             8,
             2,
             "2026-12-25T01:28:55Z",
@@ -973,8 +1045,8 @@ def extract_real_telemetry_from_disk(
         ),
         "Q74_BURST": _extract_wf(
             "Q74_BURST",
-            "Q74-48 PR #996 16-shard trip burst (2026-12-25T05:22Z, hottest host bm-qbm01)",
-            "bm-qbm01",
+            "Q74-48 16-shard trip burst (2026-12-25T05:22Z, hottest host qbm-05)",
+            "qbm-05",
             8,
             2,
             "2026-12-25T05:21:49Z",
@@ -982,7 +1054,7 @@ def extract_real_telemetry_from_disk(
         ),
     }
 
-    return QbmTelemetryDataset(
+    dataset = QbmTelemetryDataset(
         schema="boylenet.qbm1250.thermal_telemetry_snapshot.v1",
         extracted_utc=dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         source_provenance=provenance_files,
@@ -994,6 +1066,8 @@ def extract_real_telemetry_from_disk(
         workload_waveforms=waveforms,
         missing_telemetry_gaps=_missing_telemetry_gaps(),
     )
+    _require_no_raw_identifiers(dataset, host_aliases or {})
+    return dataset
 
 
 def save_telemetry_snapshot(

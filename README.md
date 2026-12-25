@@ -4,6 +4,10 @@
 
 Pure Python standard-library (zero `numpy`/`scipy`/external runtime dependencies) 1-node & 2-node (CPU die + chassis heat-soak) RC thermal digital twin calibrated against real read-only Boylenet QBM1250 telemetry (`2026-12-25T00:22Z–05:22Z`, including the `05:22:32Z` Q74-48 thermal trip).
 
+## Pseudonymized Identifiers
+
+Host and inlet-sensor names in this public release are pseudonyms: the 8 bare-metal QBM1250 hosts are `qbm-01`..`qbm-08` and the 4 rack inlet sensors (hypervisor hosts) are `inlet-01`..`inlet-04` (`inlet-01` is the faulty `-3.0 °C` probe). Internal CI run/PR numbers and service names are removed or genericized. Measured values are unchanged. The same note is recorded in `source_provenance.pseudonymization`; the listed SHA-256 digests and byte counts refer to the original unpublished receipts, so third parties cannot re-verify them against this snapshot.
+
 ## Governing Physics
 
 $$C_{\text{die}}\,\frac{dT_{\text{die}}}{dt} = P_{\text{pkg}}(t) - \frac{T_{\text{die}} - T_{\text{ch}}}{R_{\text{dc}}} - \frac{T_{\text{die}} - T_{\text{amb}}}{R_{\text{da}}(\text{RPM})}$$
@@ -22,20 +26,24 @@ sha256sum -c SHA256SUMS.txt
 # (writes a fresh generated_utc timestamp, so use a separate output directory to keep SHA256SUMS.txt valid)
 PYTHONPATH=src python3 -m qbm_thermal_twin report --output-dir out/
 
-# Optional local read-only re-extraction (all three source paths are required explicit arguments)
+# Optional local read-only re-extraction (all three source paths are required explicit arguments).
+# Copy receipts into the telemetry.RECEIPT_LAYOUT paths under --receipts-dir (SHA-256 pins are
+# content-based). --host-alias-json is a private JSON object {"<raw name>": "qbm-NN" | "inlet-NN"};
+# keep it outside the repository.
 PYTHONPATH=src python3 -m qbm_thermal_twin extract \
-  --wave6-dir /path/to/receipts --power-dir /path/to/power_logs \
-  --envelope-json /path/to/operating_envelope_v1.json --output snapshot.json
+  --receipts-dir /path/to/receipts --power-dir /path/to/power_logs \
+  --envelope-json /path/to/operating_envelope_v1.json --host-alias-json /path/to/aliases.json \
+  --output snapshot.json
 
 # Verify hermetic unit tests, type checks, and linter without leaving cache artifacts
 mypy --strict --no-incremental --cache-dir=/dev/null src/ tests/
 ruff check --no-cache .
-PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src pytest -p no:cacheprovider -q
+PYTHONDONTWRITEBYTECODE=1 pytest -p no:cacheprovider -q
 ```
 
 ## Leak-Free 8-Fold LONO Validation Summary
 
-Missing pre-Phase2 RPM telemetry (`bm-qbm01`, `MT-06`) is stored as `null` in the bundled snapshot and imputed strictly inside each LONO training fold from measured training-fold hosts only (zero held-out host leakage):
+Missing pre-Phase2 RPM telemetry (`qbm-05`, `MT-06`) is stored as `null` in the bundled snapshot and imputed strictly inside each LONO training fold from measured training-fold hosts only (zero held-out host leakage):
 
 - **2-Node RC (Die + Latent Slow Node):** 8-fold LONO RMSE = **`4.044 °C`** (MAE `3.277 °C`, empirical 95% PI `[-8.27, +7.47] °C`, symmetric 95% abs bound `±7.88 °C`, `n = 267`).
 - **1-Node RC Baseline:** 8-fold LONO RMSE = **`7.512 °C`** (2-node reduces LONO RMSE by **`46.2%`**).

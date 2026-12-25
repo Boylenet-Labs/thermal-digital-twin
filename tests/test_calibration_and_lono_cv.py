@@ -54,9 +54,9 @@ def test_synthetic_two_node_parameter_recovery_sub_0_05c_rmse() -> None:
     episodes: list[ThermalEpisode] = []
     for idx, (host, rpm, peak_p) in enumerate(
         (
-            ("syn-node1", 5600.0, 68.0),
-            ("syn-node2", 1680.0, 72.0),
-            ("syn-node3", 3200.0, 55.0),
+            ("syn-host1", 5600.0, 68.0),
+            ("syn-host2", 1680.0, 72.0),
+            ("syn-host3", 3200.0, 55.0),
         )
     ):
         p_offs = (0.0, 30.0, 60.0, 90.0, 120.0, 150.0, 180.0)
@@ -135,20 +135,20 @@ def test_real_bundled_telemetry_snapshot_completeness_and_missing_annotations() 
 
     # Verify exact 05:22:32Z measured breaches and honest unmeasured censoring of other 5 hosts
     by_host = {h.host: h for h in ds.q74_trip_hosts}
-    assert by_host["bm-qbm01"].t_breach_052215z_c == 90.0
-    assert by_host["bm-qbm02"].t_breach_052215z_c == 86.0
-    assert by_host["node17"].t_breach_052215z_c == 85.0
-    for non_breach in ("node5", "node6", "node15", "bm-qbm03", "node3"):
+    assert by_host["qbm-05"].t_breach_052215z_c == 90.0
+    assert by_host["qbm-06"].t_breach_052215z_c == 86.0
+    assert by_host["qbm-04"].t_breach_052215z_c == 85.0
+    for non_breach in ("qbm-01", "qbm-02", "qbm-03", "qbm-07", "qbm-08"):
         assert by_host[non_breach].t_breach_052215z_c is None
         assert "UNMEASURED" in by_host[non_breach].t_breach_052215z_status
         assert by_host[non_breach].rpm_during_burst is None
 
-    # Codex Blocker 2 invariant: unmeasured bm-qbm01 5600-RPM baseline is stored as None
+    # Invariant: unmeasured qbm-05 5600-RPM baseline is stored as None
     # (never pre-imputed across the full cohort before LONO fold separation)
     ep_by_id = {ep.episode_id: ep for ep in ds.calibration_episodes}
-    qbm01_5600 = ep_by_id["bm-qbm01__campaign_5600rpm"]
-    assert qbm01_5600.rpm is None
-    assert qbm01_5600.rpm_measured is False
+    imputed_host_5600 = ep_by_id["qbm-05__campaign_5600rpm"]
+    assert imputed_host_5600.rpm is None
+    assert imputed_host_5600.rpm_measured is False
 
 
 def test_lono_fold_local_rpm_imputation_has_zero_held_out_leakage() -> None:
@@ -159,7 +159,7 @@ def test_lono_fold_local_rpm_imputation_has_zero_held_out_leakage() -> None:
         if ep.regime == "5600_rpm_campaign" and ep.rpm_measured and ep.rpm is not None
     }
     assert len(measured_5600) == 7
-    assert "bm-qbm01" not in measured_5600
+    assert "qbm-05" not in measured_5600
 
     # Verify fold-local means exclude the held-out host for every single fold
     for held_host in sorted(QBM_HOSTS):
@@ -180,8 +180,8 @@ def test_lono_fold_local_rpm_imputation_has_zero_held_out_leakage() -> None:
         assert fit_regime_rpm_means(perturbed_train) == fold_means
 
     # Un-imputed episodes fail closed if passed directly to prediction or missing regime mean
-    qbm01_ep = next(
-        ep for ep in ds.calibration_episodes if ep.episode_id == "bm-qbm01__campaign_5600rpm"
+    imputed_host_ep = next(
+        ep for ep in ds.calibration_episodes if ep.episode_id == "qbm-05__campaign_5600rpm"
     )
     params = TwoNodeParams(
         c_die=4.5,
@@ -194,9 +194,9 @@ def test_lono_fold_local_rpm_imputation_has_zero_held_out_leakage() -> None:
         alpha=0.95,
     )
     with pytest.raises(ThermalSafetyError, match="missing rpm=None"):
-        predict_episodes_two_node([qbm01_ep], params)
+        predict_episodes_two_node([imputed_host_ep], params)
     with pytest.raises(ThermalSafetyError, match="no measured training-fold RPMs"):
-        apply_regime_rpm_imputation([qbm01_ep], {})
+        apply_regime_rpm_imputation([imputed_host_ep], {})
 
 
 def test_real_8fold_lono_cv_integrity_and_two_node_beats_one_node() -> None:
