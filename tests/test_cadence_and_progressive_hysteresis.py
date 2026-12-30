@@ -566,8 +566,8 @@ def test_cli_cadence_sim_emits_strict_json_with_provenance_and_zero_opsec_leaks(
         "rfc1918_ip": "10." + "0.0.41",
         "home_path": "/" + "home/operator/secret",
         "email": "operator" + "@example.org",
-        "bare_metal_host": "bm-" + "qbm99",
-        "hypervisor_host": "esx" + "i09",
+        "bare_metal_host": "bm-" + "example99",
+        "hypervisor_host": "esx" + "i99",
         "numbered_node_host": "node" + "99",
     }
     scanner_map = dict(scanners)

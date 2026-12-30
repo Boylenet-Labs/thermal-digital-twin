@@ -177,7 +177,7 @@ def render_markdown_memo(
         "",
         "## 1. Executive Summary",
         "",
-        "On `2026-12-25T05:22:32Z`, the Boylenet Q74-48 guard (`fleet-thermal-guard.service`) "
+        "On `2026-12-25T05:22:32Z`, the Boylenet thermal guard (`thermal-guard.service`) "
         "executed an automatic emergency thermal recontainment across all 8 Dell QBM1250 "
         "bare-metal hosts "
         "(`48 -> 0` runners, `kill_internal_s = 15.045 s`, `clean_f1_zero = True`) after a "
@@ -224,7 +224,7 @@ def render_markdown_memo(
         "",
         "## 2. Real Measured Telemetry & `05:22:32Z` Forensic Evidence (Read-Only)",
         "",
-        "### 2.1 Measured `05:21:49Z`-`05:22:32Z` Q74-48 Thermal Trip Evidence",
+        "### 2.1 Measured `05:21:49Z`-`05:22:32Z` Thermal Trip Evidence",
         "*(All values below are **MEASURED** from on-disk receipts & `power_telemetry.jsonl`; "
         "unavailable points are marked `UNMEASURED`.)*",
         "*Host (`qbm-NN`) and inlet-sensor (`inlet-NN`) identifiers are pseudonyms.*",
@@ -255,7 +255,7 @@ def render_markdown_memo(
             f"`{dataset.q74_trip_summary['qbm8_pkg_sum_052201z_w']:.1f} W` (`05:22:01Z`) -> "
             f"**`{dataset.q74_trip_summary['qbm8_pkg_sum_052213z_w']:.1f} W`** (`05:22:13Z` peak; "
             f"PSYS `{dataset.q74_trip_summary['qbm8_psys_sum_052213z_w']:.1f} W`).",
-            f"- **Ambient Proxy (`05:21:59Z`):** Valid ESXi rack inlets (`inlet-02=23 °C`, "
+            f"- **Ambient Proxy (`05:21:59Z`):** Valid rack-inlet probes (`inlet-02=23 °C`, "
             f"`inlet-03=25 °C`, `inlet-04=26 °C`) mean = **`"
             f"{dataset.q74_trip_summary['valid_inlet_proxy_052159z_c']:.2f} °C`** "
             "(`inlet-01=-3.0 °C` faulty probe quarantined).",
@@ -523,11 +523,11 @@ def render_markdown_memo(
             "power without extending job duration, and margins must be weighed against the "
             f"`±{pi_hw:.2f} °C` 95% LONO error bound).",
             "3. **Strict Non-Clearance Boundary:** Simulation alone **NEVER** grants live thermal "
-            "or electrical clearance. Before re-enabling any Q74 runners, the Operator must "
-            "still: (a) complete Slot 7 / Slot 12 clamp-meter RMS amp verification "
+            "or electrical clearance. Before re-enabling any compute runners, the Operator must "
+            "still: (a) complete rack circuit A / circuit B clamp-meter RMS amp verification "
             "(`ELECTRICAL_CLEARANCE`), (b) verify whether Dell EC actually ramps `fan1_input` "
             "above `1,680 RPM` under single-host canary load (`MT-01`), and (c) preserve the "
-            "immutable `85.0 °C` hard stop in `fleet-thermal-guard.service`.",
+            "immutable `85.0 °C` hard stop in `thermal-guard.service`.",
             "",
         ]
     )
@@ -1258,7 +1258,7 @@ def render_html_report(
     </p>
   </div>
 
-  <h2>6. Real Measured 05:22:32Z Q74-48 Thermal Trip Evidence (Read-Only)</h2>
+  <h2>6. Real Measured 05:22:32Z Thermal Trip Evidence (Read-Only)</h2>
   <div class="card">
     <table>
       <thead>
