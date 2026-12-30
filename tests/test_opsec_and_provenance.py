@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import pathlib
@@ -70,6 +71,16 @@ _INTERNAL_IDENTIFIER_RES: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "internal_monorepo_ref",
         re.compile(r"\b[a-z0-9]+-monorepo(?:-[a-z0-9-]+)?\b", re.IGNORECASE),
+    ),
+    (
+        "internal_user_ref",
+        re.compile(
+            r"(?<![A-Za-z0-9._-])~[a-z][a-z0-9_-]{1,31}/"
+            r"|(?<![A-Za-z0-9._-])(?:username|acct|account|user_id|owner_user)"
+            r"\s*[:=]\s*['\"]?[a-z][a-z0-9._-]{2,31}"
+            r"|(?<![A-Za-z0-9._-])git@[a-z0-9.-]+:[a-z0-9._-]+/",
+            re.IGNORECASE,
+        ),
     ),
     ("internal_rack_slot", re.compile(r"\bSlot\s+\d+\b")),
     (
@@ -157,6 +168,136 @@ def test_repo_free_of_internal_identifiers() -> None:
     assert hits == [], f"Internal identifiers found: {hits}"
 
 
+def _eval_const_str(node: ast.AST) -> str | None:
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left = _eval_const_str(node.left)
+        right = _eval_const_str(node.right)
+        if left is not None and right is not None:
+            return left + right
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "join"
+        and len(node.args) == 1
+        and not node.keywords
+    ):
+        sep = _eval_const_str(node.func.value)
+        seq = node.args[0]
+        if sep is not None and isinstance(seq, (ast.List, ast.Tuple)):
+            parts: list[str] = []
+            for elt in seq.elts:
+                val = _eval_const_str(elt)
+                if val is None:
+                    return None
+                parts.append(val)
+            return sep.join(parts)
+    return None
+
+
+def _reconstructed_py_strings(
+    source: str,
+    *,
+    skip_funcs: frozenset[str] = frozenset(),
+    skip_assigns: frozenset[str] = frozenset(),
+) -> list[str]:
+    tree = ast.parse(source)
+    out: list[str] = []
+
+    def _visit(node: ast.AST) -> None:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in skip_funcs:
+            return
+        if (
+            isinstance(node, ast.Assign)
+            and len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Name)
+            and node.targets[0].id in skip_assigns
+        ):
+            return
+        val = _eval_const_str(node)
+        if val is not None:
+            out.append(val)
+            return
+        for child in ast.iter_child_nodes(node):
+            _visit(child)
+
+    _visit(tree)
+    return out
+
+
+_SYNTHETIC_CONTROL_FUNCS_BY_FILE: dict[str, frozenset[str]] = {
+    "tests/test_opsec_and_provenance.py": frozenset(
+        {
+            "test_internal_identifier_denylist_positive_controls",
+            "test_denylist_and_generic_scanners_controls",
+            "test_parse_q74_breach_temps_from_reason_valid_and_fail_closed",
+            "test_ast_split_literal_reconstructor_catches_obfuscated_literals",
+            "test_extract_rejects_legacy_prefix_on_unpinned_sha256",
+            "_write_synthetic_campaign",
+        }
+    ),
+    "tests/test_cadence_and_progressive_hysteresis.py": frozenset(
+        {"test_cli_cadence_sim_emits_strict_json_with_provenance_and_zero_opsec_leaks"}
+    ),
+    "tests/test_predictive_admission_guard.py": frozenset(
+        {"test_cli_admission_sim_is_repeatable_and_opsec_clean"}
+    ),
+}
+_SYNTHETIC_CONTROL_ASSIGNS_BY_FILE: dict[str, frozenset[str]] = {
+    "tests/test_opsec_and_provenance.py": frozenset({"_HOME_PATH_RE"}),
+}
+
+
+def _scan_text_for_opsec_and_ids(text: str) -> list[str]:
+    found: list[str] = []
+    for label, rx in (
+        ("home_path", _HOME_PATH_RE),
+        ("rfc1918_ip", _RFC1918_RE),
+        ("email", _EMAIL_RE),
+        ("uuid", _UUID_RE),
+        ("octet_tag", _OCTET_TAG_RE),
+        *_INTERNAL_IDENTIFIER_RES,
+    ):
+        m = rx.search(text)
+        if m is not None:
+            found.append(f"{label} ({m.group(0)!r})")
+    return found
+
+
+def test_repo_python_reconstructed_literals_clean() -> None:
+    hits: list[str] = []
+    py_files = [p for p in _repo_files() if p.suffix == ".py"]
+    assert pathlib.Path(__file__).resolve() in py_files
+    for p in py_files:
+        rel = p.relative_to(REPO_ROOT).as_posix()
+        skip = _SYNTHETIC_CONTROL_FUNCS_BY_FILE.get(rel, frozenset())
+        skip_assigns = _SYNTHETIC_CONTROL_ASSIGNS_BY_FILE.get(rel, frozenset())
+        reconstructed_list = _reconstructed_py_strings(
+            p.read_text(encoding="utf-8"), skip_funcs=skip, skip_assigns=skip_assigns
+        )
+        for reconstructed in reconstructed_list:
+            for hit in _scan_text_for_opsec_and_ids(reconstructed):
+                hits.append(f"{rel}: reconstructed {hit}")
+    assert hits == [], f"Reconstructed Python literal leaks found: {hits}"
+
+
+def test_ast_split_literal_reconstructor_catches_obfuscated_literals() -> None:
+    synthetic_src = (
+        'a = "bm-" + "example01"\n'
+        'b = "".join(["qbm", "09"])\n'
+        'c = "acme-" + "monorepo"\n'
+        'd = "~demo" + "/work"\n'
+        'e = "git" + "@" + "example.invalid:" + "acct/repo.git"\n'
+    )
+    vals = _reconstructed_py_strings(synthetic_src)
+    hits = [h for v in vals for h in _scan_text_for_opsec_and_ids(v)]
+    assert any("bare_metal_host" in h for h in hits)
+    assert any("unprefixed_host_suffix" in h for h in hits)
+    assert any("internal_monorepo_ref" in h for h in hits)
+    assert any("internal_user_ref" in h for h in hits)
+
+
 @pytest.mark.parametrize(
     ("label", "sample"),
     [
@@ -171,6 +312,9 @@ def test_repo_free_of_internal_identifiers() -> None:
         ("internal_campaign_tag", "Q99" + "-88 trip"),
         ("internal_mesh_host", "example-" + "mesh"),
         ("internal_monorepo_ref", "acme-" + "monorepo-example"),
+        ("internal_user_ref", "~demo" + "_user/work"),
+        ("internal_user_ref", "username=" + "demo_user"),
+        ("internal_user_ref", "git" + "@" + "example.invalid:" + "demo_user/repo.git"),
         ("internal_rack_slot", "Sl" + "ot 99 / Sl" + "ot 100"),
         ("ci_run_or_pr_ref", "(run " + "12345678901)"),
         ("ci_run_or_pr_ref", "PR `#" + "1234`"),
@@ -529,3 +673,47 @@ def test_html_report_avoids_unsafe_safe_labels_and_tightens_csp() -> None:
     assert "No simulated breach" in html_text
     assert "within ±" in html_text
     assert "--safe:" not in html_text
+
+
+def test_receipt_layout_documented_in_readme() -> None:
+    readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    for key, rel_path in RECEIPT_LAYOUT.items():
+        assert key in readme, f"RECEIPT_LAYOUT key {key!r} missing from README.md"
+        assert rel_path in readme, f"RECEIPT_LAYOUT path {rel_path!r} missing from README.md"
+
+
+def test_extract_rejects_legacy_prefix_on_unpinned_sha256(tmp_path: pathlib.Path) -> None:
+    """Legacy breach-reason normalization must never bypass SHA-256 receipt pinning."""
+    receipts = tmp_path / "receipts"
+    power = tmp_path / "power"
+    env = tmp_path / "operating_envelope_v1.json"
+    power.mkdir()
+    env.write_text("{}", encoding="utf-8")
+
+    legacy_rec = json.dumps(
+        {
+            "recontained_utc": "2026-12-25T05:22:32Z",
+            "reason": "LEGACY" + "_99_GUARD_BREACH:['qbm-04_TEMP_85.0C>=85.0C']",
+            "kill_internal_s": 15.045,
+            "clean_f1_zero": True,
+        }
+    )
+    rel_receipts: dict[str, str] = {
+        RECEIPT_LAYOUT["q74_recontainment"]: legacy_rec,
+        RECEIPT_LAYOUT["q74_heartbeat"]: (
+            '{"heartbeat_utc": "2026-12-25T05:21:59Z", "dell_hosts": {}}'
+        ),
+        RECEIPT_LAYOUT["q74_activation"]: "{}",
+        RECEIPT_LAYOUT["q75_phase2_fans"]: '{"hosts": []}',
+        RECEIPT_LAYOUT["q69_c4_trace"]: "{}",
+        RECEIPT_LAYOUT["q70_c8_trace"]: "{}",
+        RECEIPT_LAYOUT["q71_c16_trace"]: "{}",
+        RECEIPT_LAYOUT["f1_c1_receipt"]: "{}",
+    }
+    for rel, raw in rel_receipts.items():
+        fp = receipts / rel
+        fp.parent.mkdir(parents=True, exist_ok=True)
+        fp.write_text(raw, encoding="utf-8")
+
+    with pytest.raises(ThermalSafetyError, match="SHA-256 mismatch"):
+        extract_real_telemetry_from_disk(receipts, power, env)

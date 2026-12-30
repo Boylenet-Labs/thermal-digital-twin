@@ -516,14 +516,17 @@ def _missing_telemetry_gaps() -> tuple[MissingTelemetryGap, ...]:
         ),
         MissingTelemetryGap(
             gap_id="MT-02",
-            signal="Exact 05:22:15Z/05:22:32Z temps for 5 non-breaching QBMs "
-            "(qbm-01, qbm-02, qbm-03, qbm-07, qbm-08)",
+            signal="Exact ~05:22:15Z breach-poll and 05:22:32Z receipt-write temps for 5 "
+            "non-breaching QBMs (qbm-01, qbm-02, qbm-03, qbm-07, qbm-08)",
             status="UNMEASURED_LEFT_CENSORED_BELOW_85C",
-            impact="THERMAL_RECONTAINMENT_RECEIPT.json logs only hosts >= 85.0 C "
-            "(qbm-04=85.0, qbm-05=90.0, qbm-06=86.0); values known only to be < 85.0 C are "
-            "left-censored.",
-            handling_in_twin="Marked null/left-censored in host evidence; excluded from point MSE "
-            "at 05:22:15Z rather than imputed.",
+            impact="THERMAL_RECONTAINMENT_RECEIPT.json logs only hosts >= 85.0 C at the "
+            "~05:22:15Z breach poll (qbm-04=85.0, qbm-05=90.0, qbm-06=86.0); values at "
+            "~05:22:15Z are left-censored (< 85.0 C). Temps at the later 05:22:32Z "
+            "receipt-write timestamp (~16.5 s later, after kill_internal_s=15.045 s) are "
+            "unmeasured with no established threshold bound.",
+            handling_in_twin="Marked null/UNMEASURED_LEFT_CENSORED_BELOW_85C for ~05:22:15Z "
+            "only and excluded from point MSE at 05:22:15Z rather than imputed; 05:22:32Z "
+            "is treated as unmeasured (no bound assumed).",
         ),
         MissingTelemetryGap(
             gap_id="MT-03",
