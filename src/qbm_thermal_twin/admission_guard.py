@@ -206,9 +206,7 @@ class HostRecoveryState:
             and self.soak_started_s is not None
             and self.soak_started_s <= self.changed_at_s + _TIME_EPS_S
         ):
-            raise ThermalSafetyError(
-                "soak_started_s must be strictly greater than changed_at_s"
-            )
+            raise ThermalSafetyError("soak_started_s must be strictly greater than changed_at_s")
 
 
 @dataclass(frozen=True)
@@ -375,9 +373,7 @@ class _Sample:
     rpm: float
 
 
-def _fresh_sample(
-    telemetry: HostTelemetry | None, config: AdmissionGuardConfig
-) -> _Sample | None:
+def _fresh_sample(telemetry: HostTelemetry | None, config: AdmissionGuardConfig) -> _Sample | None:
     """Return a validated sample, or ``None`` if it must not be trusted."""
     if telemetry is None:
         return None
@@ -505,22 +501,15 @@ def _decide_host(
     if peak > limit:
         return _shed(DENY_PREDICTED_CEILING, sample_s, candidate_peak=peak)
 
-    cooled = (
-        sample.t_die_c <= config.rearm_die_c and sample.t_chassis_c <= config.rearm_chassis_c
-    )
+    cooled = sample.t_die_c <= config.rearm_die_c and sample.t_chassis_c <= config.rearm_chassis_c
     # Soak is measured between sample timestamps, so a frozen collector earns nothing and a
     # blind gap longer than the freshness window restarts it.
-    after_change = (
-        state.changed_at_s is None or sample_s > state.changed_at_s + _TIME_EPS_S
-    )
+    after_change = state.changed_at_s is None or sample_s > state.changed_at_s + _TIME_EPS_S
     soak_start: float | None = None
     if cooled and after_change:
-        continuous = (
-            previous_s is not None and sample_s - previous_s <= config.max_telemetry_age_s
-        )
+        continuous = previous_s is not None and sample_s - previous_s <= config.max_telemetry_age_s
         prior_soak_valid = state.soak_started_s is not None and (
-            state.changed_at_s is None
-            or state.soak_started_s > state.changed_at_s + _TIME_EPS_S
+            state.changed_at_s is None or state.soak_started_s > state.changed_at_s + _TIME_EPS_S
         )
         soak_start = state.soak_started_s if (continuous and prior_soak_valid) else None
         if soak_start is None:

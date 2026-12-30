@@ -76,9 +76,7 @@ def test_two_node_rk4_heating_and_cooling_match_exact_closed_form_below_0_01c() 
     )
     max_err_die = 0.0
     max_err_ch = 0.0
-    for t_s, td_n, tc_n in zip(
-        traj_heat.times_s, traj_heat.t_die_c, traj_heat.t_ch_c, strict=True
-    ):
+    for t_s, td_n, tc_n in zip(traj_heat.times_s, traj_heat.t_die_c, traj_heat.t_ch_c, strict=True):
         td_ex, tc_ex = analytical_two_node_step(params, t_s, 52.0, 48.0, 72.0, rpm, t_amb)
         max_err_die = max(max_err_die, abs(td_n - td_ex))
         max_err_ch = max(max_err_ch, abs(tc_n - tc_ex))

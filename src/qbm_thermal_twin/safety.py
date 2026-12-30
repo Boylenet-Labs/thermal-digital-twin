@@ -24,10 +24,13 @@ class ThermalSafetyError(ValueError):
 
 
 def require_finite(value: float, name: str) -> float:
-    """Validate that ``value`` is a finite real number (rejects bool, NaN, +/-inf)."""
+    """Validate that ``value`` is a finite real number (rejects bool, NaN, +/-inf, overflow)."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ThermalSafetyError(f"{name} must be a real number, got {type(value).__name__}")
-    val = float(value)
+    try:
+        val = float(value)
+    except OverflowError as exc:
+        raise ThermalSafetyError(f"{name} overflows finite float range") from exc
     if not math.isfinite(val):
         raise ThermalSafetyError(f"{name} must be finite, got {value!r}")
     return val

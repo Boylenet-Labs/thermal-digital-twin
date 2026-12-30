@@ -208,9 +208,7 @@ def test_cli_report_generates_valid_json_memo_and_zero_network_html(
         assert sc["trajectory"]["simulation_provenance"] == SIMULATION_LABEL
 
     # Validate full-horizon peak reporting on Time-to-85 C sweep
-    t85_pts = {
-        (pt["rpm"], pt["power_w"]): pt for pt in doc["simulated_time_to_85c_map"]["points"]
-    }
+    t85_pts = {(pt["rpm"], pt["power_w"]): pt for pt in doc["simulated_time_to_85c_map"]["points"]}
     assert len(t85_pts) == 48
     assert t85_pts[(1680.0, 50.0)]["first_85c_crossing_s"] is not None
     assert t85_pts[(1680.0, 50.0)]["unmitigated_horizon_peak_c"] > 119.0

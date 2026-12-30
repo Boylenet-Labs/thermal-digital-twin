@@ -249,9 +249,7 @@ class TimeTo85Point:
         return self.peak_t_die_within_horizon_c
 
     def to_dict(self) -> dict[str, Any]:
-        t85_rounded = (
-            round(self.time_to_85c_s, 2) if self.time_to_85c_s is not None else None
-        )
+        t85_rounded = round(self.time_to_85c_s, 2) if self.time_to_85c_s is not None else None
         peak_rounded = round(self.peak_t_die_within_horizon_c, 2)
         return {
             "rpm": round(self.rpm, 1),
@@ -347,8 +345,10 @@ def simulate_scenario(
     t_die_init = td
     t_ch_init = tc
 
-    base_dur = spec.duration_override_s if spec.duration_override_s is not None else (
-        waveform.duration_s + stagger_s + 30.0
+    base_dur = (
+        spec.duration_override_s
+        if spec.duration_override_s is not None
+        else (waveform.duration_s + stagger_s + 30.0)
     )
     dur = require_positive(base_dur, "duration_s")
     n_steps = max(1, math.ceil(dur / dt))
@@ -445,9 +445,7 @@ def simulate_scenario(
         k3d, k3c, k3r = _deriv(
             td + 0.5 * dt * k2d, tc + 0.5 * dt * k2c, max(600.0, rpm + 0.5 * dt * k2r), p_m
         )
-        k4d, k4c, k4r = _deriv(
-            td + dt * k3d, tc + dt * k3c, max(600.0, rpm + dt * k3r), p_b
-        )
+        k4d, k4c, k4r = _deriv(td + dt * k3d, tc + dt * k3c, max(600.0, rpm + dt * k3r), p_b)
 
         td_prev = td
         td = require_finite(td + (dt / 6.0) * (k1d + 2.0 * k2d + 2.0 * k3d + k4d), "T_die")

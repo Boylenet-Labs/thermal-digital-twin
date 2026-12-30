@@ -2,25 +2,38 @@
 
 from __future__ import annotations
 
+import copy
+import json
 import math
+import pathlib
 
 import pytest
 
+from qbm_thermal_twin.cadence_hysteresis import (
+    RackInletReading,
+    resolve_valid_rack_ambient_c,
+)
+from qbm_thermal_twin.cli import main as cli_main
 from qbm_thermal_twin.model import (
     FanResistanceLaw,
     OneNodeParams,
     TwoNodeParams,
+    analytical_one_node_step,
+    analytical_two_node_step,
     integrate_one_node_rk4,
     integrate_two_node_rk4,
 )
+from qbm_thermal_twin.reporting import resolve_generated_utc
 from qbm_thermal_twin.safety import (
     HARD_STOP_CEILING_C,
     ThermalSafetyError,
     dumps_strict_json,
+    require_finite,
     require_hard_stop_ceiling,
     require_rpm,
 )
 from qbm_thermal_twin.scenarios import AutoEcFanCurve, PredictiveHysteresisGate
+from qbm_thermal_twin.telemetry import BUNDLED_SNAPSHOT_PATH, QbmTelemetryDataset
 
 
 @pytest.mark.parametrize("bad_rpm", [0.0, -1.0, -1680.0, math.nan, math.inf, -math.inf, True])
@@ -152,9 +165,187 @@ def test_auto_ec_fan_curve_rejects_non_monotonic_or_zero_rpm() -> None:
 
 
 def test_strict_json_rejects_nan_and_infinity() -> None:
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="Out of range float values"):
         dumps_strict_json({"temp": math.nan})
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="Out of range float values"):
         dumps_strict_json({"temp": math.inf})
     out = dumps_strict_json({"temp": 85.0})
     assert "85.0" in out
+
+
+@pytest.mark.parametrize("bad_value", [math.nan, math.inf, -math.inf, True, False, 10**400, "25"])
+def test_require_finite_rejects_nonfinite_bool_and_overflow(bad_value: object) -> None:
+    with pytest.raises(ThermalSafetyError):
+        require_finite(bad_value, "temp_c")  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("bad_temp", [math.nan, math.inf, -math.inf, True, 10**400])
+def test_rack_inlet_and_analytical_steps_reject_invalid_temperatures(bad_temp: object) -> None:
+    with pytest.raises(ThermalSafetyError):
+        RackInletReading(sensor_id="hv-02", temp_c=bad_temp)  # type: ignore[arg-type]
+
+    p1 = OneNodeParams(c_die=10.0, r_da_inf=1.0, r_da_0=1.0, alpha=0.8)
+    p2 = TwoNodeParams(
+        c_die=5.0,
+        c_ch=500.0,
+        r_dc=0.6,
+        r_da_inf=1.0,
+        r_da_0=1.0,
+        r_ca_inf=2.0,
+        r_ca_0=1.0,
+        alpha=0.8,
+    )
+    with pytest.raises(ThermalSafetyError):
+        analytical_one_node_step(p1, 1.0, bad_temp, 10.0, 1680.0, 24.0)  # type: ignore[arg-type]
+    with pytest.raises(ThermalSafetyError):
+        analytical_two_node_step(
+            p2,
+            1.0,
+            bad_temp,  # type: ignore[arg-type]
+            40.0,
+            10.0,
+            1680.0,
+            24.0,
+        )
+    with pytest.raises(ThermalSafetyError):
+        analytical_two_node_step(
+            p2,
+            1.0,
+            40.0,
+            bad_temp,  # type: ignore[arg-type]
+            10.0,
+            1680.0,
+            24.0,
+        )
+
+
+def test_resolve_valid_rack_ambient_boundaries_and_invalid_bounds() -> None:
+    with pytest.raises(ThermalSafetyError, match="At least one"):
+        resolve_valid_rack_ambient_c(())
+    for lo, hi in ((55.0, 55.0), (60.0, 5.0), (math.nan, 55.0), (5.0, math.inf)):
+        with pytest.raises(ThermalSafetyError):
+            resolve_valid_rack_ambient_c(
+                (RackInletReading(sensor_id="hv-02", temp_c=25.0),),
+                min_valid_c=lo,
+                max_valid_c=hi,
+            )
+
+    # Exact bounds pass; immediately outside fails closed.
+    mean_c, quarantined = resolve_valid_rack_ambient_c(
+        (
+            RackInletReading(sensor_id="hv-02", temp_c=5.0),
+            RackInletReading(sensor_id="hv-03", temp_c=55.0),
+        )
+    )
+    assert mean_c == pytest.approx(30.0)
+    assert quarantined == ()
+    for oob in (4.99, 55.01):
+        with pytest.raises(ThermalSafetyError, match="out-of-range"):
+            resolve_valid_rack_ambient_c((RackInletReading(sensor_id="hv-02", temp_c=oob),))
+
+
+def test_telemetry_dataset_from_dict_validates_strictly() -> None:
+    base = json.loads(BUNDLED_SNAPSHOT_PATH.read_text(encoding="utf-8"))
+    ds = QbmTelemetryDataset.from_dict(base)
+    assert len(ds.calibration_episodes) == len(base["calibration_episodes"])
+
+    # Non-dict root, missing key, extra key
+    with pytest.raises(ThermalSafetyError, match="JSON object"):
+        QbmTelemetryDataset.from_dict([])  # type: ignore[arg-type]
+
+    missing_schema = copy.deepcopy(base)
+    del missing_schema["schema"]
+    with pytest.raises(ThermalSafetyError, match="keys mismatch"):
+        QbmTelemetryDataset.from_dict(missing_schema)
+
+    extra_key = copy.deepcopy(base)
+    extra_key["unexpected"] = 1
+    with pytest.raises(ThermalSafetyError, match="keys mismatch"):
+        QbmTelemetryDataset.from_dict(extra_key)
+
+    # Mismatched power series length
+    bad_len = copy.deepcopy(base)
+    bad_len["calibration_episodes"][0]["power_pkg_w"].append(12.0)
+    with pytest.raises(ThermalSafetyError, match="power_offset_s"):
+        QbmTelemetryDataset.from_dict(bad_len)
+
+    # Empty ambient series
+    empty_amb = copy.deepcopy(base)
+    empty_amb["calibration_episodes"][0]["ambient_offset_s"] = []
+    empty_amb["calibration_episodes"][0]["ambient_c"] = []
+    with pytest.raises(ThermalSafetyError, match="non-empty"):
+        QbmTelemetryDataset.from_dict(empty_amb)
+
+    # Non-finite, overflow, bool, and stalled RPM values fail closed
+    bad_nan = copy.deepcopy(base)
+    bad_nan["calibration_episodes"][0]["observations"][0]["temp_c"] = math.nan
+    with pytest.raises(ThermalSafetyError, match="finite"):
+        QbmTelemetryDataset.from_dict(bad_nan)
+
+    bad_inf = copy.deepcopy(base)
+    bad_inf["workload_waveforms"][next(iter(bad_inf["workload_waveforms"]))]["pkg_w"][0] = math.inf
+    with pytest.raises(ThermalSafetyError, match="finite"):
+        QbmTelemetryDataset.from_dict(bad_inf)
+
+    bad_overflow = copy.deepcopy(base)
+    bad_overflow["calibration_episodes"][0]["t0_epoch_s"] = 10**400
+    with pytest.raises(ThermalSafetyError, match="overflows"):
+        QbmTelemetryDataset.from_dict(bad_overflow)
+
+    bad_bool = copy.deepcopy(base)
+    bad_bool["fan_rollout"][0]["post_pwm1"] = True
+    with pytest.raises(ThermalSafetyError, match="int"):
+        QbmTelemetryDataset.from_dict(bad_bool)
+
+    bad_rpm = copy.deepcopy(base)
+    bad_rpm["q74_trip_hosts"][0]["rpm_post_phase2"] = 0.0
+    with pytest.raises(ThermalSafetyError, match="strictly positive"):
+        QbmTelemetryDataset.from_dict(bad_rpm)
+
+    # Mismatched waveform length
+    bad_wf = copy.deepcopy(base)
+    wf_key = next(iter(bad_wf["workload_waveforms"]))
+    bad_wf["workload_waveforms"][wf_key]["pkg_w"].pop()
+    with pytest.raises(ThermalSafetyError, match="offset_s"):
+        QbmTelemetryDataset.from_dict(bad_wf)
+
+
+def test_deterministic_generated_utc_and_source_date_epoch_parity(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stamp = "2026-12-25T12:34:56Z"
+    assert resolve_generated_utc(stamp) == stamp
+    for bad_stamp in ("2026-12-25 12:34:56Z", "2026-13-01T00:00:00Z", "not-a-timestamp"):
+        with pytest.raises(ThermalSafetyError):
+            resolve_generated_utc(bad_stamp)
+
+    monkeypatch.setenv("SOURCE_DATE_EPOCH", "1798202096")
+    assert resolve_generated_utc() == "2026-12-25T12:34:56Z"
+    monkeypatch.setenv("SOURCE_DATE_EPOCH", "-5")
+    with pytest.raises(ThermalSafetyError):
+        resolve_generated_utc()
+    monkeypatch.setenv("SOURCE_DATE_EPOCH", "invalid")
+    with pytest.raises(ThermalSafetyError):
+        resolve_generated_utc()
+    monkeypatch.setenv("SOURCE_DATE_EPOCH", "   ")
+    with pytest.raises(ThermalSafetyError):
+        resolve_generated_utc()
+    monkeypatch.setenv("SOURCE_DATE_EPOCH", "")
+    with pytest.raises(ThermalSafetyError):
+        resolve_generated_utc()
+    monkeypatch.delenv("SOURCE_DATE_EPOCH", raising=False)
+
+    out_a = tmp_path / "run_a"
+    out_b = tmp_path / "run_b"
+    argv_base = ["report", "--dt-opt", "4.0", "--dt-eval", "2.0", "--generated-utc", stamp]
+    assert cli_main([*argv_base, "--output-dir", str(out_a)]) == 0
+    assert cli_main([*argv_base, "--output-dir", str(out_b)]) == 0
+
+    json_a = (out_a / "thermal_twin_report.json").read_text(encoding="utf-8")
+    json_b = (out_b / "thermal_twin_report.json").read_text(encoding="utf-8")
+    html_a = (out_a / "thermal_twin_report.html").read_text(encoding="utf-8")
+    html_b = (out_b / "thermal_twin_report.html").read_text(encoding="utf-8")
+    assert json_a == json_b
+    assert html_a == html_b
+    assert json.loads(json_a)["generated_utc"] == stamp
+    assert f"Generated UTC: <code>{stamp}</code>" in html_a

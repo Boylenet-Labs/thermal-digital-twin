@@ -798,9 +798,7 @@ def _rk4_step_node(
         y_c_cur = _require_plausible_temp(
             y_c_cur + (sub_h / 6.0) * (k1c + 2.0 * k2c + 2.0 * k3c + k4c), "T_ch"
         )
-        y_r_cur = require_rpm(
-            y_r_cur + (sub_h / 6.0) * (k1r + 2.0 * k2r + 2.0 * k3r + k4r), "RPM"
-        )
+        y_r_cur = require_rpm(y_r_cur + (sub_h / 6.0) * (k1r + 2.0 * k2r + 2.0 * k3r + k4r), "RPM")
     return y_d_cur, y_c_cur, y_r_cur
 
 
@@ -985,14 +983,14 @@ def simulate_cadence_and_hysteresis(
             )
         )
 
-    def _maybe_start_poll(t_now: float) -> None:
+    def _maybe_start_poll(t_now: float) -> bool:
         nonlocal next_poll_index, in_flight_poll_index, in_flight_start_s, in_flight_end_s
         nonlocal in_flight_duration_s, in_flight_timed_out, in_flight_fault_label
         nonlocal in_flight_snapshot_temps
         if in_flight_poll_index is not None:
-            return
+            return False
         if t_now + time_eps < next_poll_start_s:
-            return
+            return False
         p_idx = next_poll_index
         next_poll_index += 1
         in_flight_poll_index = p_idx
@@ -1014,6 +1012,7 @@ def simulate_cadence_and_hysteresis(
         in_flight_end_s = in_flight_start_s + in_flight_duration_s
         # Sensor readings are captured at poll start and become visible on commit at poll end.
         in_flight_snapshot_temps = list(t_die)
+        return True
 
     def _evaluate_hysteresis_on_commit(t_commit: float, age_s: float) -> None:
         nonlocal promote_count, step_down_count, shed_count, cool_dwell_s, last_step_down_t
@@ -1325,10 +1324,13 @@ def simulate_cadence_and_hysteresis(
                 continue
 
             # Start next scheduled poll if due at t_now (captures t_die at exact poll start).
-            if in_flight_poll_index is None and next_poll_start_s <= t_now + time_eps:
-                _maybe_start_poll(t_now)
-                if in_flight_poll_index is not None and in_flight_end_s <= t_now + time_eps:
-                    continue
+            if (
+                in_flight_poll_index is None
+                and next_poll_start_s <= t_now + time_eps
+                and _maybe_start_poll(t_now)
+                and in_flight_end_s <= t_now + time_eps
+            ):
+                continue
 
             break
 
@@ -1345,10 +1347,7 @@ def simulate_cadence_and_hysteresis(
             cur_t = seg_end
             _process_events_at(cur_t)
 
-        if (
-            ((step + 1) % stride == 0 or step == n_steps - 1)
-            and cur_t > out_t[-1] + time_eps
-        ):
+        if ((step + 1) % stride == 0 or step == n_steps - 1) and cur_t > out_t[-1] + time_eps:
             _, true_max_now = _max_host_and_temp(t_die)
             _, obs_max_now = _max_host_and_temp(observed_t_die)
             out_t.append(cur_t)

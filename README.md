@@ -130,8 +130,9 @@ PYTHONDONTWRITEBYTECODE=1 pytest -p no:cacheprovider -q
 from qbm_thermal_twin import HostTelemetry, HostThermalProfile, plan_progressive_recovery
 
 profiles = [HostThermalProfile("host-a"), HostThermalProfile("host-b", max_slots=2)]
-telemetry = [HostTelemetry("host-a", age_s=4.0, t_die_c=45.0, t_chassis_c=43.0,
-                           t_amb_c=24.0, rpm=5600.0)]
+telemetry = [
+    HostTelemetry("host-a", age_s=4.0, t_die_c=45.0, t_chassis_c=43.0, t_amb_c=24.0, rpm=5600.0)
+]
 plan = plan_progressive_recovery(profiles, telemetry, now_s=1000.0)
 plan.concurrency_caps()  # {'host-a': 0, 'host-b': 0}: host-a must soak, host-b has no data
 # Next cycle: pass states=tuple(plan.next_states().values()) with newer samples.
