@@ -255,7 +255,7 @@ def render_markdown_memo(
             f"`{dataset.q74_trip_summary['qbm8_pkg_sum_052201z_w']:.1f} W` (`05:22:01Z`) -> "
             f"**`{dataset.q74_trip_summary['qbm8_pkg_sum_052213z_w']:.1f} W`** (`05:22:13Z` peak; "
             f"PSYS `{dataset.q74_trip_summary['qbm8_psys_sum_052213z_w']:.1f} W`).",
-            f"- **Ambient Proxy (`05:21:59Z`):** Valid ESXi rack inlets (`inlet-02=23 °C`, "
+            f"- **Ambient Proxy (`05:21:59Z`):** Valid rack-inlet probes (`inlet-02=23 °C`, "
             f"`inlet-03=25 °C`, `inlet-04=26 °C`) mean = **`"
             f"{dataset.q74_trip_summary['valid_inlet_proxy_052159z_c']:.2f} °C`** "
             "(`inlet-01=-3.0 °C` faulty probe quarantined).",
@@ -523,7 +523,7 @@ def render_markdown_memo(
             "power without extending job duration, and margins must be weighed against the "
             f"`±{pi_hw:.2f} °C` 95% LONO error bound).",
             "3. **Strict Non-Clearance Boundary:** Simulation alone **NEVER** grants live thermal "
-            "or electrical clearance. Before re-enabling any Q74 runners, the Operator must "
+            "or electrical clearance. Before re-enabling any compute runners, the Operator must "
             "still: (a) complete rack circuit A / circuit B clamp-meter RMS amp verification "
             "(`ELECTRICAL_CLEARANCE`), (b) verify whether Dell EC actually ramps `fan1_input` "
             "above `1,680 RPM` under single-host canary load (`MT-01`), and (c) preserve the "

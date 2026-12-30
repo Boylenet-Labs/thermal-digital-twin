@@ -42,8 +42,8 @@ _UUID_RE = re.compile(
 )
 _OCTET_TAG_RE = re.compile(r"\bDOT\d{1,3}\b", re.IGNORECASE)
 
-# Internal-identifier denylist. Every pattern is a generic shape (or split token), so this
-# file never spells out a real hostname, guard unit name, private repo, username, or campaign.
+# Internal-identifier denylist. Every pattern is a purely generic shape — no real hostname,
+# guard unit name, private repo, username, or campaign tag appears here even in split form.
 _INTERNAL_IDENTIFIER_RES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("bare_metal_host", re.compile(r"(?<![A-Za-z0-9])bm-[a-z0-9]+", re.IGNORECASE)),
     ("numbered_node_host", re.compile(r"node[-_]?\d+", re.IGNORECASE)),
@@ -53,28 +53,25 @@ _INTERNAL_IDENTIFIER_RES: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "internal_guard_name",
         re.compile(
-            r"PERSISTENT" + r"_\d+_GUARD|fleet-thermal-" + r"guard|recontain_all_to_" + r"f1_zero",
+            r"\b[A-Z]+_\d+_GUARD(?:_BREACH)?\b"
+            r"|\bfleet-[a-z0-9]+-guard\b"
+            r"|\brecontain_all_to_[a-z0-9_]+\b",
             re.IGNORECASE,
         ),
     ),
     (
         "internal_campaign_tag",
         re.compile(
-            r"(?<![A-Za-z0-9])Q74"
-            + r"[-_]48(?![0-9])|(?<![A-Za-z0-9])Q68"
-            + r"[-_]1(?![0-9])",
+            r"(?<![A-Za-z0-9])Q\d{2}[-_]\d{1,2}(?![0-9A-Za-z])",
             re.IGNORECASE,
         ),
     ),
+    ("internal_mesh_host", re.compile(r"\b[a-z0-9]+-mesh\b", re.IGNORECASE)),
     (
-        "internal_host_or_mesh",
-        re.compile(r"\bhub-" + r"mesh\b|\bbm-" + r"qbm\b|\bbm-" + r"7010\b", re.IGNORECASE),
+        "internal_monorepo_ref",
+        re.compile(r"\b[a-z0-9]+-monorepo(?:-[a-z0-9-]+)?\b", re.IGNORECASE),
     ),
-    (
-        "internal_user_or_repo",
-        re.compile(r"\bmb" + r"oyle\b|boylenet-" + r"monorepo", re.IGNORECASE),
-    ),
-    ("internal_rack_slot", re.compile(r"\bSlot\s+(?:7|12)\b")),
+    ("internal_rack_slot", re.compile(r"\bSlot\s+\d+\b")),
     (
         "ci_run_or_pr_ref",
         re.compile(
@@ -163,22 +160,18 @@ def test_repo_free_of_internal_identifiers() -> None:
 @pytest.mark.parametrize(
     ("label", "sample"),
     [
-        ("bare_metal_host", "bm-" + "synthetic01"),
+        ("bare_metal_host", "INTERNAL_HOST_EXAMPLE bm-" + "example01"),
         ("numbered_node_host", "host node" + "99__campaign"),
-        ("hypervisor_host", "esx" + "i09=-3.0"),
-        ("internal_unit_name", "bd-" + "synthetic-guard.service"),
-        ("internal_guard_name", "PERSISTENT" + "_48_GUARD_BREACH:[]"),
-        ("internal_guard_name", "fleet-thermal-" + "guard.service"),
-        ("internal_guard_name", "recontain_all_to_" + "f1_zero"),
-        ("internal_campaign_tag", "Q74" + "_48_RECONTAINMENT"),
-        ("internal_campaign_tag", "Q74" + "-48 trip"),
-        ("internal_campaign_tag", "Q68" + "_1_TRACE"),
-        ("internal_host_or_mesh", "hub-" + "mesh"),
-        ("internal_host_or_mesh", "bm-" + "qbm"),
-        ("internal_host_or_mesh", "bm-" + "7010"),
-        ("internal_user_or_repo", "mb" + "oyle"),
-        ("internal_user_or_repo", "boylenet-" + "monorepo-clean"),
-        ("internal_rack_slot", "Sl" + "ot 7 / Sl" + "ot 12"),
+        ("hypervisor_host", "esx" + "i99=-3.0"),
+        ("internal_unit_name", "bd-" + "example-guard.service"),
+        ("internal_guard_name", "LEGACY" + "_99_GUARD_BREACH:[]"),
+        ("internal_guard_name", "fleet-" + "example-guard.service"),
+        ("internal_guard_name", "recontain_all_to_" + "zero_example"),
+        ("internal_campaign_tag", "Q99" + "_88_RECONTAINMENT"),
+        ("internal_campaign_tag", "Q99" + "-88 trip"),
+        ("internal_mesh_host", "example-" + "mesh"),
+        ("internal_monorepo_ref", "acme-" + "monorepo-example"),
+        ("internal_rack_slot", "Sl" + "ot 99 / Sl" + "ot 100"),
         ("ci_run_or_pr_ref", "(run " + "12345678901)"),
         ("ci_run_or_pr_ref", "PR `#" + "1234`"),
         ("ci_run_or_pr_ref", "actions/runs/" + "12345678901"),
@@ -216,10 +209,11 @@ def test_snapshot_source_provenance_uses_basenames_only() -> None:
         else:
             path_val = str(val["path"])
             assert "/" not in path_val and "\\" not in path_val
-    # Redacted receipt basenames and the identifier pseudonymization are explicitly flagged
-    for key in ("q75_phase2_fans", "f1_c1_receipt"):
+    # All 8 renamed receipt basenames carry uniform public-alias provenance annotations
+    for key in RECEIPT_LAYOUT:
         assert sp[key]["filename_redacted"] is True
-        assert "redacted" in str(sp[key]["note"]).lower()
+        note = str(sp[key]["note"]).lower()
+        assert "public alias" in note and "original" in note
     assert sp["pseudonymization"]["applied"] is True
     assert "pseudonym" in str(sp["pseudonymization"]["note"]).lower()
 
@@ -234,11 +228,11 @@ def test_parse_q74_breach_temps_from_reason_valid_and_fail_closed() -> None:
         "qbm-05": 90.0,
         "qbm-06": 86.0,
     }
-    legacy = "SYNTHETIC_99_GUARD_BREACH:['qbm-05_TEMP_90.0C>=85.0C']"
-    assert parse_q74_breach_temps_from_reason(legacy) == {"qbm-05": 90.0}
     for bad in (
         "STALE_ILO5_JSON_PAYLOAD",
         "",
+        "SYNTHETIC" + "_99_GUARD_BREACH:['qbm-05_TEMP_90.0C>=85.0C']",
+        "UNAPPROVED" + "_1_GUARD_BREACH:['qbm-05_TEMP_90.0C>=85.0C']",
         "THERMAL_GUARD_BREACH:[]",
         "THERMAL_GUARD_BREACH:['unknown-host_TEMP_91.0C>=85.0C']",
         "THERMAL_GUARD_BREACH:['qbm-04_TEMP_84.9C>=85.0C']",
@@ -371,7 +365,7 @@ def _write_synthetic_campaign(root: pathlib.Path) -> dict[str, str]:
     docs: dict[str, object] = {
         "q74_recontainment": {
             "recontained_utc": "2026-12-25T05:22:32Z",
-            "reason": "SYNTHETIC_99_GUARD_BREACH:" + breach,
+            "reason": "SYNTHETIC" + "_99_GUARD_BREACH:" + breach,
             "kill_internal_s": 15.0,
             "clean_f1_zero": True,
         },

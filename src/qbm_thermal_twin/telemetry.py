@@ -67,37 +67,41 @@ PINNED_Q74_HEARTBEAT_UTC = "2026-12-25T05:21:59Z"
 PINNED_Q74_HEARTBEAT_SHA256 = (
     "1ff5c10942ef336c54096b27e2ad54cf58e2fa3f748647f0d380994fb5cbec7d"
 )
-_BREACH_REASON_PREFIX_RE = re.compile(
-    r"^(?:THERMAL_GUARD_BREACH|[A-Z]+_\d+_GUARD_BREACH):(.*)$"
-)
-_SANITIZED_BREACH_PREFIX = "THERMAL_GUARD_BREACH:"
+_CANONICAL_BREACH_PREFIX = "THERMAL_GUARD_BREACH:"
+_LEGACY_BREACH_REASON_PREFIX_RE = re.compile(r"^[A-Z]+_\d+_GUARD_BREACH:(.*)$")
 _BREACH_REASON_TOKEN_RE = re.compile(
     r"^'([A-Za-z0-9._-]+)_TEMP_([0-9]+(?:\.[0-9]+)?)C>=85\.0C'$"
 )
 
 
-def _normalize_breach_reason(reason: str) -> str:
-    """Replace any internal guard prefix with the public ``THERMAL_GUARD_BREACH:`` prefix."""
-    m = _BREACH_REASON_PREFIX_RE.match(reason)
-    if m is None:
+def _normalize_breach_reason(reason: str, *, allow_legacy_prefix: bool = False) -> str:
+    """Normalize a breach reason to the canonical ``THERMAL_GUARD_BREACH:`` prefix.
+
+    Legacy ``<NAME>_<N>_GUARD_BREACH:`` prefixes are accepted only when
+    ``allow_legacy_prefix=True`` (used solely after SHA-256 pinning verification
+    during local raw-receipt ingestion).
+    """
+    if reason.startswith(_CANONICAL_BREACH_PREFIX):
         return reason
-    return f"{_SANITIZED_BREACH_PREFIX}{m.group(1)}"
+    if allow_legacy_prefix:
+        m = _LEGACY_BREACH_REASON_PREFIX_RE.match(reason)
+        if m is not None:
+            return f"{_CANONICAL_BREACH_PREFIX}{m.group(1)}"
+    return reason
 
 
 def parse_q74_breach_temps_from_reason(reason: str) -> dict[str, float]:
-    """Parse breaching host temperatures from a thermal guard recontainment reason string.
+    """Parse breaching host temperatures from a canonical thermal guard reason string.
 
-    Fails closed if the reason is not a strictly formatted ``THERMAL_GUARD_BREACH:[...]``
-    (or legacy ``<NAME>_<N>_GUARD_BREACH:[...]``) payload, contains trailing/unparsed tokens,
-    contains duplicate or unknown hosts, or reports a breach temperature below
-    ``HARD_STOP_CEILING_C`` (85.0 C).
+    Fails closed if the reason does not start with ``THERMAL_GUARD_BREACH:[...]``,
+    contains trailing/unparsed tokens, contains duplicate or unknown hosts, or reports
+    a breach temperature below ``HARD_STOP_CEILING_C`` (85.0 C).
     """
-    m_prefix = _BREACH_REASON_PREFIX_RE.match(reason)
-    if m_prefix is None:
+    if not reason.startswith(_CANONICAL_BREACH_PREFIX):
         raise ThermalSafetyError(
             f"Refusing to label unverified receipt as measured breach: {reason!r}"
         )
-    payload = m_prefix.group(1)
+    payload = reason[len(_CANONICAL_BREACH_PREFIX) :]
     if not (payload.startswith("[") and payload.endswith("]")):
         raise ThermalSafetyError(
             f"Malformed breach reason payload (expected bracketed list): {reason!r}"
@@ -503,7 +507,7 @@ def _missing_telemetry_gaps() -> tuple[MissingTelemetryGap, ...]:
     return (
         MissingTelemetryGap(
             gap_id="MT-01",
-            signal="Live fan1_input RPM during 2026-12-25T05:21:59Z-05:22:32Z Q74 burst",
+            signal="Live fan1_input RPM during 2026-12-25T05:21:59Z-05:22:32Z thermal trip burst",
             status="UNMEASURED",
             impact="Unknown whether Dell BIOS EC began ramping fans above ~1,680 RPM during "
             "the ~25 s burst before the 85 C trip.",
@@ -514,10 +518,11 @@ def _missing_telemetry_gaps() -> tuple[MissingTelemetryGap, ...]:
             gap_id="MT-02",
             signal="Exact 05:22:15Z/05:22:32Z temps for 5 non-breaching QBMs "
             "(qbm-01, qbm-02, qbm-03, qbm-07, qbm-08)",
-            status="UNMEASURED_RIGHT_CENSORED_BELOW_85C",
+            status="UNMEASURED_LEFT_CENSORED_BELOW_85C",
             impact="THERMAL_RECONTAINMENT_RECEIPT.json logs only hosts >= 85.0 C "
-            "(qbm-04=85.0, qbm-05=90.0, qbm-06=86.0).",
-            handling_in_twin="Marked null/censored in host evidence; excluded from point MSE "
+            "(qbm-04=85.0, qbm-05=90.0, qbm-06=86.0); values known only to be < 85.0 C are "
+            "left-censored.",
+            handling_in_twin="Marked null/left-censored in host evidence; excluded from point MSE "
             "at 05:22:15Z rather than imputed.",
         ),
         MissingTelemetryGap(
@@ -532,12 +537,12 @@ def _missing_telemetry_gaps() -> tuple[MissingTelemetryGap, ...]:
         MissingTelemetryGap(
             gap_id="MT-04",
             signal="Direct per-QBM intake ambient probe and physical chassis temperature T_ch",
-            status="UNMEASURED_PROXIED_BY_ESXI_INLET",
+            status="UNMEASURED_PROXIED_BY_INLET_SENSOR",
             impact="No direct thermal probe on QBM1250 shelf intake or chassis metal; "
-            "inlet-01 inlet reads faulty -3.0 C, and Q69/Q70/Q71 traces omit inlet fields.",
+            "inlet-01 reads faulty -3.0 C, and Q69/Q70/Q71 traces omit inlet fields.",
             handling_in_twin="inlet-01=-3.0 C quarantined; T_amb uses mean of valid inlet-02/03/04 "
-            "inlets (24.0-26.7 C) where logged and a fixed 24.0 C proxy for Q69/Q70/Q71; "
-            "T_ch treated as an unobserved latent RC state.",
+            "rack-inlet probes (24.0-26.7 C) where logged and a fixed 24.0 C proxy for "
+            "Q69/Q70/Q71; T_ch treated as an unobserved latent RC state.",
         ),
         MissingTelemetryGap(
             gap_id="MT-05",
@@ -615,13 +620,19 @@ def extract_real_telemetry_from_disk(
             "bytes": p.stat().st_size,
         }
     for key, label in (
+        ("q74_recontainment", "thermal recontainment receipt"),
+        ("q74_heartbeat", "thermal guard heartbeat receipt"),
+        ("q74_activation", "thermal activation receipt"),
         ("q75_phase2_fans", "Phase 2 fan rollout receipt"),
+        ("q69_c4_trace", "C=4 stage trace"),
+        ("q70_c8_trace", "C=8 stage trace"),
+        ("q71_c16_trace", "C=16 stage trace"),
         ("f1_c1_receipt", "F1 C=1 soak receipt"),
     ):
         provenance_files[key]["filename_redacted"] = True
         provenance_files[key]["note"] = (
-            "Basename redacted for public release; SHA-256 digest matches the original "
-            f"{label} verbatim."
+            "Public alias basename for release; SHA-256 digest and byte count refer to the "
+            f"original unpublished {label} verbatim."
         )
 
     rec_sha = str(provenance_files["q74_recontainment"]["sha256"])
@@ -636,9 +647,11 @@ def extract_real_telemetry_from_disk(
             "Q74 recontainment receipt timestamp mismatch: "
             f"got {rec_utc!r}, expected {expected_recontainment_utc!r}"
         )
-    breach_temps_c = parse_q74_breach_temps_from_reason(
-        str(docs["q74_recontainment"].get("reason", ""))
+    normalized_reason = _normalize_breach_reason(
+        str(docs["q74_recontainment"].get("reason", "")),
+        allow_legacy_prefix=True,
     )
+    breach_temps_c = parse_q74_breach_temps_from_reason(normalized_reason)
 
     hb_sha = str(provenance_files["q74_heartbeat"]["sha256"])
     if hb_sha != expected_heartbeat_sha256:
@@ -786,7 +799,7 @@ def extract_real_telemetry_from_disk(
                 t_breach_052215z_status=(
                     "MEASURED_HARD_BREACH"
                     if b_temp is not None
-                    else "UNMEASURED_RIGHT_CENSORED_BELOW_85C"
+                    else "UNMEASURED_LEFT_CENSORED_BELOW_85C"
                 ),
                 breached_85c=(b_temp is not None),
                 p_pkg_052149z_w=round(float(ts_map["2026-12-25T05:21:49Z"]["pkg"][h]), 2),
@@ -808,7 +821,7 @@ def extract_real_telemetry_from_disk(
             "emergency recontainment took kill_internal_s=15.045 s + ~1.5 s runner check "
             "before writing recontained_utc=05:22:32Z."
         ),
-        "reason": _normalize_breach_reason(str(q74_rec["reason"])),
+        "reason": normalized_reason,
         "kill_internal_s": float(q74_rec["kill_internal_s"]),
         "clean_f1_zero": bool(q74_rec["clean_f1_zero"]),
         "threshold_c": 85.0,

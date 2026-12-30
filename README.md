@@ -4,9 +4,26 @@
 
 Pure Python standard-library (zero `numpy`/`scipy`/external runtime dependencies) 1-node & 2-node (CPU die + chassis heat-soak) RC thermal digital twin calibrated against real read-only Boylenet QBM1250 telemetry (`2026-12-25T00:22Z–05:22Z`, including the `05:22:32Z` thermal trip).
 
-## Pseudonymized Identifiers
+## Pseudonymized Identifiers & Public Experiment Labels
 
-Host and inlet-sensor names in this public release are pseudonyms: the 8 bare-metal QBM1250 hosts are `qbm-01`..`qbm-08` and the 4 rack inlet sensors (hypervisor hosts) are `inlet-01`..`inlet-04` (`inlet-01` is the faulty `-3.0 °C` probe). Internal CI run/PR numbers and service names are removed or genericized. Measured values are unchanged. The same note is recorded in `source_provenance.pseudonymization`; the listed SHA-256 digests and byte counts refer to the original unpublished receipts, so third parties cannot re-verify them against this snapshot.
+Host and inlet-sensor names in this public release are pseudonyms: the 8 bare-metal QBM1250 hosts are `qbm-01`..`qbm-08` and the 4 rack inlet sensors are `inlet-01`..`inlet-04` (`inlet-01` is the faulty `-3.0 °C` probe; `hv-01`..`hv-04` in `cadence_hysteresis` are synthetic aliases for the same 4 inlet probes). Internal CI run/PR numbers, internal hostnames, rack-slot labels, and service names are removed or genericized. Legacy schema keys such as `esxi_inlets_052159z_c` are retained only for v1 JSON backward compatibility and map solely to the pseudonymized inlet probes. Measured values are unchanged.
+
+Approved public experiment labels retained for reproducibility across code, snapshot, and reports: `F1_C1` (single-host soak), `Q69_c4` (`C=4`), `Q70_c8` (`C=8`), `Q71_c16` (`C=16`), `Q74_act_idle` (settled idle at `~1,680 RPM`), `Q74_trip_hb` (pre-trip heartbeat), `Q74_trip_breach` (trip measurements), and `Q74_BURST` (16-shard trip waveform). These are stable experiment identifiers, not live infrastructure names.
+
+All 8 receipt entries under `source_provenance` in the bundled snapshot use public alias basenames and carry `"filename_redacted": true` with an explicit note stating that SHA-256 digests and byte counts refer to the original unpublished receipts (so third parties cannot re-verify them against this snapshot). Status code `UNMEASURED_LEFT_CENSORED_BELOW_85C` marks observations known only to satisfy `T < 85.0 °C` (statistically left-censored below the `85.0 °C` threshold; corrected from an earlier `RIGHT_CENSORED` label).
+
+### Canonical Public Receipt Layout & Migration Note
+
+The bundled snapshot (`src/qbm_thermal_twin/data/qbm1250_real_telemetry_snapshot.json`) runs hermetically with **no external receipts required**. Only optional local re-extraction (`qbm_thermal_twin extract` / `report --from-disk`) reads external files under `--receipts-dir`, which must use the canonical public relative layout defined in `telemetry.RECEIPT_LAYOUT` (earlier unpublished layouts must be mapped/copied to these paths; SHA-256 pins remain content-based):
+
+- `thermal_trip/THERMAL_RECONTAINMENT_RECEIPT.json` (`q74_recontainment`)
+- `thermal_trip/THERMAL_GUARD_HEARTBEAT.json` (`q74_heartbeat`)
+- `thermal_trip/THERMAL_ACTIVATION_RECEIPT.json` (`q74_activation`)
+- `fan_rollout/FAN_ROLLOUT_RECEIPT.json` (`q75_phase2_fans`)
+- `c4_trace/C4_STAGE_TRACE.json` (`q69_c4_trace`)
+- `c8_trace/C8_STAGE_TRACE.json` (`q70_c8_trace`)
+- `c16_trace/C16_STAGE_TRACE.json` (`q71_c16_trace`)
+- `f1_soak/F1_C1_SOAK_RECEIPT.json` (`f1_c1_receipt`)
 
 ## Governing Physics
 
