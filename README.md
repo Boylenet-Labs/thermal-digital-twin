@@ -46,11 +46,11 @@ This digital twin models **QBM1250 CPU die + chassis heat-soak dynamics** (`T_di
 | **RC ODE simulation** | Predicted thermal state (`T_die`, latent `T_ch`) from the calibrated 2-node model | Smooth RK4 trajectory under modeled `P_pkg(t)`, `T_amb`, and `R_th(RPM)`; omits unmodeled hardware lag and sub-second bursts (`MT-01`, `MT-04`, `MT-05`) | Offline controller design, tuning, replay, sensitivity analysis |
 | **Hardware telemetry** | Measured sensor readings (`thermal_zone*/temp`, RAPL power, rack-inlet probes) | Includes sensor sampling delay, firmware hysteresis, fan spin-up lag, sensor placement effects, and post-threshold thermal inertia overshoot | Validation, safety checks, live monitoring |
 
-### Trip Threshold (`85.0 °C`) vs Observed Peak Overshoot (`90.0 °C`)
+### Trip Threshold (`85.0 °C`) vs Observed Breach Sample (`90.0 °C`)
 
 The hardware stop controller (`thermal-guard.service`) triggers emergency recontainment at the immutable **`85.0 °C`** ceiling. In the `2026-12-25T05:22:32Z` burst trip (`Q74_BURST`), recontainment halted `48 -> 0` runners (`kill_internal_s = 15.045 s`, `clean_f1_zero = True`), while the `~05:22:15Z` breach poll recorded three breaching hosts: **`qbm-05` = `90.0 °C`**, **`qbm-06` = `86.0 °C`**, and **`qbm-04` = `85.0 °C`** (the remaining 5 hosts are `UNMEASURED_LEFT_CENSORED_BELOW_85C` at `~05:22:15Z`, and temperatures at the `05:22:32Z` receipt write are unmeasured).
 
-Observing a brief peak near `90.0 °C` after crossing `85.0 °C` is an expected real-world effect of **thermal inertia plus end-to-end control latency**: stored heat in the package and heatsink continues propagating while sensing, reporting, and teardown complete. The controller reacts to the threshold crossing rather than the eventual peak.
+The `90.0 °C` value is an **observed instantaneous temperature sample** at the `~05:22:15Z` breach poll — not an established true peak (higher temperatures between polls or during teardown are unmeasured). Note also the sampling mismatch documented in `THERMAL_TWIN_MEMO.md` (`MT-05`): `intel-rapl` logs **12-second interval-averaged** package power while `thermal_zone*/temp` returns an **instantaneous point read**. Observing a sample above `85.0 °C` after crossing the threshold is consistent with **thermal inertia plus end-to-end control latency**: stored heat in the package and heatsink continues propagating while sensing, reporting, and teardown complete. The controller reacts to the threshold crossing rather than the eventual peak.
 
 ### End-to-End Control Latency Budget
 
@@ -72,9 +72,9 @@ The bundled offline suite (`cadence_hysteresis`) includes two fail-closed negati
 
 ### General GPU Telemetry Note: P0 Boost-Clock Power Hysteresis
 
-> *Scope note:* Illustrative accelerator telemetry behavior **outside** the QBM1250 CPU/chassis RC model above (not measured on QBM1250).
+> *Scope note:* **Illustrative, uncommitted external observations** outside the QBM1250 CPU/chassis RC model above. The clock, wattage, and settling-time figures below are **not** backed by receipts committed in `thermal-digital-twin` and were **not** measured on QBM1250.
 
-After a GPU compute job terminates and utilization drops immediately to `0%`, performance-state hysteresis, voltage/clock ramp-down, and power-telemetry smoothing can keep a GPU in `P0` briefly while core clocks decay (for example, **`1590 MHz -> 585 MHz` over `~1.5–2.0 s`**), producing transient **`>40 W`** readings at **`0%` utilization**. Immediate post-kill power checks can therefore false-fail stop verification. Check utilization, clock state, and power together, allow `~2 s` to settle, or lock clocks low during idle-power verification:
+After a GPU compute job terminates and utilization drops immediately to `0%`, performance-state hysteresis, voltage/clock ramp-down, and power-telemetry smoothing can keep a GPU in `P0` briefly while core clocks decay (illustrative external example: **`1590 MHz -> 585 MHz` over `~1.5–2.0 s`**), producing transient **`>40 W`** readings at **`0%` utilization**. Immediate post-kill power checks can therefore false-fail stop verification. Check utilization, clock state, and power together, allow `~2 s` to settle, or lock clocks low during idle-power verification:
 
 ```bash
 nvidia-smi -lgc 585,585
