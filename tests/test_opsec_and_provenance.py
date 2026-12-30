@@ -6,6 +6,7 @@ import hashlib
 import json
 import pathlib
 import re
+import subprocess
 
 import pytest
 
@@ -41,14 +42,39 @@ _UUID_RE = re.compile(
 )
 _OCTET_TAG_RE = re.compile(r"\bDOT\d{1,3}\b", re.IGNORECASE)
 
-# Internal-identifier denylist. Every pattern is a generic shape, so this file never has to
-# spell out a real hostname, unit name, or campaign directory.
+# Internal-identifier denylist. Every pattern is a generic shape (or split token), so this
+# file never spells out a real hostname, guard unit name, private repo, username, or campaign.
 _INTERNAL_IDENTIFIER_RES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("bare_metal_host", re.compile(r"(?<![A-Za-z0-9])bm-[a-z0-9]+", re.IGNORECASE)),
     ("numbered_node_host", re.compile(r"node[-_]?\d+", re.IGNORECASE)),
     ("hypervisor_host", re.compile(r"esxi[-_]?\d+", re.IGNORECASE)),
     ("unprefixed_host_suffix", re.compile(r"qbm_?0\d", re.IGNORECASE)),
     ("internal_unit_name", re.compile(r"(?<![A-Za-z0-9])bd[-_][a-z0-9]+", re.IGNORECASE)),
+    (
+        "internal_guard_name",
+        re.compile(
+            r"PERSISTENT" + r"_\d+_GUARD|fleet-thermal-" + r"guard|recontain_all_to_" + r"f1_zero",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "internal_campaign_tag",
+        re.compile(
+            r"(?<![A-Za-z0-9])Q74"
+            + r"[-_]48(?![0-9])|(?<![A-Za-z0-9])Q68"
+            + r"[-_]1(?![0-9])",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "internal_host_or_mesh",
+        re.compile(r"\bhub-" + r"mesh\b|\bbm-" + r"qbm\b|\bbm-" + r"7010\b", re.IGNORECASE),
+    ),
+    (
+        "internal_user_or_repo",
+        re.compile(r"\bmb" + r"oyle\b|boylenet-" + r"monorepo", re.IGNORECASE),
+    ),
+    ("internal_rack_slot", re.compile(r"\bSlot\s+(?:7|12)\b")),
     (
         "ci_run_or_pr_ref",
         re.compile(
@@ -68,24 +94,38 @@ _INTERNAL_IDENTIFIER_RES: tuple[tuple[str, re.Pattern[str]], ...] = (
 
 
 def _repo_files() -> list[pathlib.Path]:
-    return [
-        p
-        for p in sorted(REPO_ROOT.rglob("*"))
-        if ".git" not in p.parts
-        and p.is_file()
-        and p.name not in FORBIDDEN_CACHE_NAMES
-        and p.suffix not in {".pyc", ".pyo"}
-    ]
+    out: list[pathlib.Path] = []
+    for p in sorted(REPO_ROOT.rglob("*")):
+        rel_parts = p.relative_to(REPO_ROOT).parts
+        if (
+            ".git" in rel_parts
+            or any(part in FORBIDDEN_CACHE_NAMES for part in rel_parts)
+            or any(part.endswith(".egg-info") for part in rel_parts)
+            or not p.is_file()
+            or p.suffix in {".pyc", ".pyo"}
+        ):
+            continue
+        out.append(p)
+    return out
 
 
 def test_no_residual_cache_dirs_or_bytecode() -> None:
+    proc = subprocess.run(
+        ["git", "ls-files", "-z"],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        check=True,
+    )
+    tracked = [entry.decode("utf-8") for entry in proc.stdout.split(b"\x00") if entry]
     found: list[str] = []
-    for p in REPO_ROOT.rglob("*"):
-        if ".git" in p.parts:
-            continue
-        if p.name in FORBIDDEN_CACHE_NAMES or p.suffix in {".pyc", ".pyo"}:
-            found.append(str(p.relative_to(REPO_ROOT)))
-    assert found == [], f"Residual cache/bytecode artifacts present: {found}"
+    for rel in tracked:
+        rel_path = pathlib.PurePosixPath(rel)
+        if any(part in FORBIDDEN_CACHE_NAMES for part in rel_path.parts) or rel_path.suffix in {
+            ".pyc",
+            ".pyo",
+        }:
+            found.append(rel)
+    assert found == [], f"Tracked residual cache/bytecode artifacts present: {found}"
 
 
 def test_repo_files_free_of_opsec_leaks() -> None:
@@ -127,6 +167,18 @@ def test_repo_free_of_internal_identifiers() -> None:
         ("numbered_node_host", "host node" + "99__campaign"),
         ("hypervisor_host", "esx" + "i09=-3.0"),
         ("internal_unit_name", "bd-" + "synthetic-guard.service"),
+        ("internal_guard_name", "PERSISTENT" + "_48_GUARD_BREACH:[]"),
+        ("internal_guard_name", "fleet-thermal-" + "guard.service"),
+        ("internal_guard_name", "recontain_all_to_" + "f1_zero"),
+        ("internal_campaign_tag", "Q74" + "_48_RECONTAINMENT"),
+        ("internal_campaign_tag", "Q74" + "-48 trip"),
+        ("internal_campaign_tag", "Q68" + "_1_TRACE"),
+        ("internal_host_or_mesh", "hub-" + "mesh"),
+        ("internal_host_or_mesh", "bm-" + "qbm"),
+        ("internal_host_or_mesh", "bm-" + "7010"),
+        ("internal_user_or_repo", "mb" + "oyle"),
+        ("internal_user_or_repo", "boylenet-" + "monorepo-clean"),
+        ("internal_rack_slot", "Sl" + "ot 7 / Sl" + "ot 12"),
         ("ci_run_or_pr_ref", "(run " + "12345678901)"),
         ("ci_run_or_pr_ref", "PR `#" + "1234`"),
         ("ci_run_or_pr_ref", "actions/runs/" + "12345678901"),
@@ -143,7 +195,7 @@ def test_internal_identifier_denylist_positive_controls(label: str, sample: str)
 
 
 def test_denylist_and_generic_scanners_controls() -> None:
-    public = "qbm-01 inlet-01 2-node 8-node LONO fleet-thermal-guard.service q75_phase2_fans"
+    public = "qbm-01 inlet-01 2-node 8-node LONO thermal-guard.service q75_phase2_fans"
     assert not any(rx.search(public) for _, rx in _INTERNAL_IDENTIFIER_RES)
     assert _OCTET_TAG_RE.search("host DOT" + "7") is not None
     assert _RFC1918_RE.search("addr 10." + "0.0.1") is not None
@@ -174,7 +226,7 @@ def test_snapshot_source_provenance_uses_basenames_only() -> None:
 
 def test_parse_q74_breach_temps_from_reason_valid_and_fail_closed() -> None:
     good = (
-        "PERSISTENT_48_GUARD_BREACH:"
+        "THERMAL_GUARD_BREACH:"
         "['qbm-04_TEMP_85.0C>=85.0C', 'qbm-05_TEMP_90.0C>=85.0C', 'qbm-06_TEMP_86.0C>=85.0C']"
     )
     assert parse_q74_breach_temps_from_reason(good) == {
@@ -182,15 +234,17 @@ def test_parse_q74_breach_temps_from_reason_valid_and_fail_closed() -> None:
         "qbm-05": 90.0,
         "qbm-06": 86.0,
     }
+    legacy = "SYNTHETIC_99_GUARD_BREACH:['qbm-05_TEMP_90.0C>=85.0C']"
+    assert parse_q74_breach_temps_from_reason(legacy) == {"qbm-05": 90.0}
     for bad in (
         "STALE_ILO5_JSON_PAYLOAD",
         "",
-        "PERSISTENT_48_GUARD_BREACH:[]",
-        "PERSISTENT_48_GUARD_BREACH:['unknown-host_TEMP_91.0C>=85.0C']",
-        "PERSISTENT_48_GUARD_BREACH:['qbm-04_TEMP_84.9C>=85.0C']",
-        "PERSISTENT_48_GUARD_BREACH:['qbm-04_TEMP_85.0C>=85.0C', 'qbm-04_TEMP_86.0C>=85.0C']",
-        "PERSISTENT_48_GUARD_BREACH:['qbm-04_TEMP_85.0C>=85.0C'] trailing_junk",
-        "PERSISTENT_48_GUARD_BREACH:['qbm-04_TEMP_85.0C>=85.0C', 'GARBAGE']",
+        "THERMAL_GUARD_BREACH:[]",
+        "THERMAL_GUARD_BREACH:['unknown-host_TEMP_91.0C>=85.0C']",
+        "THERMAL_GUARD_BREACH:['qbm-04_TEMP_84.9C>=85.0C']",
+        "THERMAL_GUARD_BREACH:['qbm-04_TEMP_85.0C>=85.0C', 'qbm-04_TEMP_86.0C>=85.0C']",
+        "THERMAL_GUARD_BREACH:['qbm-04_TEMP_85.0C>=85.0C'] trailing_junk",
+        "THERMAL_GUARD_BREACH:['qbm-04_TEMP_85.0C>=85.0C', 'GARBAGE']",
     ):
         with pytest.raises(ThermalSafetyError):
             parse_q74_breach_temps_from_reason(bad)
@@ -208,7 +262,7 @@ def test_extract_fails_closed_on_overwritten_heartbeat(tmp_path: pathlib.Path) -
         {
             "recontained_utc": "2026-12-25T05:22:32Z",
             "reason": (
-                "PERSISTENT_48_GUARD_BREACH:"
+                "THERMAL_GUARD_BREACH:"
                 "['qbm-04_TEMP_85.0C>=85.0C', 'qbm-05_TEMP_90.0C>=85.0C', "
                 "'qbm-06_TEMP_86.0C>=85.0C']"
             ),
@@ -317,7 +371,7 @@ def _write_synthetic_campaign(root: pathlib.Path) -> dict[str, str]:
     docs: dict[str, object] = {
         "q74_recontainment": {
             "recontained_utc": "2026-12-25T05:22:32Z",
-            "reason": "PERSISTENT_48_GUARD_BREACH:" + breach,
+            "reason": "SYNTHETIC_99_GUARD_BREACH:" + breach,
             "kill_internal_s": 15.0,
             "clean_f1_zero": True,
         },
@@ -384,6 +438,7 @@ def test_extract_applies_private_aliases_and_fails_closed_without_them(
     assert "rawhost" not in dumped and "rawprobe" not in dumped
     assert [h.host for h in ds.q74_trip_hosts] == list(QBM_HOSTS)
     assert ds.q74_trip_summary["breaching_hosts"] == {"qbm-05": 90.0}
+    assert ds.q74_trip_summary["reason"].startswith("THERMAL_GUARD_BREACH:")
     assert list(ds.q74_trip_summary["esxi_inlets_052159z_c"]) == list(INLET_IDS)
     # The faulty probe is quarantined by pseudonym even when its reading looks positive
     assert ds.q74_trip_summary["valid_inlet_proxy_052159z_c"] == 24.67

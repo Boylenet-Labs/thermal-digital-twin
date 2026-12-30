@@ -45,13 +45,13 @@ PSEUDONYMIZATION_PROVENANCE: dict[str, Any] = {
 
 # Generic relative layout expected under --receipts-dir (the envelope receipt is passed separately).
 RECEIPT_LAYOUT: dict[str, str] = {
-    "q74_recontainment": "q74_trip/Q74_48_RECONTAINMENT_RECEIPT.json",
-    "q74_heartbeat": "q74_trip/PERSISTENT_48_GUARD_HEARTBEAT.json",
-    "q74_activation": "q74_trip/Q74_48_ACTIVATION_RECEIPT.json",
-    "q75_phase2_fans": "fan_rollout/PHASE2_COHORT_AND_8QBM_RECEIPT.json",
-    "q69_c4_trace": "c4_trace/Q68_1_STAGE_G_C4_TRACE.json",
-    "q70_c8_trace": "c8_trace/Q70_C8_STAGE_G_TRACE.json",
-    "q71_c16_trace": "c16_trace/Q71_C16_STAGE_G_TRACE.json",
+    "q74_recontainment": "thermal_trip/THERMAL_RECONTAINMENT_RECEIPT.json",
+    "q74_heartbeat": "thermal_trip/THERMAL_GUARD_HEARTBEAT.json",
+    "q74_activation": "thermal_trip/THERMAL_ACTIVATION_RECEIPT.json",
+    "q75_phase2_fans": "fan_rollout/FAN_ROLLOUT_RECEIPT.json",
+    "q69_c4_trace": "c4_trace/C4_STAGE_TRACE.json",
+    "q70_c8_trace": "c8_trace/C8_STAGE_TRACE.json",
+    "q71_c16_trace": "c16_trace/C16_STAGE_TRACE.json",
     "f1_c1_receipt": "f1_soak/F1_C1_SOAK_RECEIPT.json",
 }
 
@@ -67,24 +67,37 @@ PINNED_Q74_HEARTBEAT_UTC = "2026-12-25T05:21:59Z"
 PINNED_Q74_HEARTBEAT_SHA256 = (
     "1ff5c10942ef336c54096b27e2ad54cf58e2fa3f748647f0d380994fb5cbec7d"
 )
+_BREACH_REASON_PREFIX_RE = re.compile(
+    r"^(?:THERMAL_GUARD_BREACH|[A-Z]+_\d+_GUARD_BREACH):(.*)$"
+)
+_SANITIZED_BREACH_PREFIX = "THERMAL_GUARD_BREACH:"
 _BREACH_REASON_TOKEN_RE = re.compile(
     r"^'([A-Za-z0-9._-]+)_TEMP_([0-9]+(?:\.[0-9]+)?)C>=85\.0C'$"
 )
 
 
-def parse_q74_breach_temps_from_reason(reason: str) -> dict[str, float]:
-    """Parse breaching host temperatures from a Q74 guard recontainment reason string.
+def _normalize_breach_reason(reason: str) -> str:
+    """Replace any internal guard prefix with the public ``THERMAL_GUARD_BREACH:`` prefix."""
+    m = _BREACH_REASON_PREFIX_RE.match(reason)
+    if m is None:
+        return reason
+    return f"{_SANITIZED_BREACH_PREFIX}{m.group(1)}"
 
-    Fails closed if the reason is not a strictly formatted ``PERSISTENT_48_GUARD_BREACH:[...]``
-    payload, contains trailing/unparsed tokens, contains duplicate or unknown hosts, or reports
-    a breach temperature below ``HARD_STOP_CEILING_C`` (85.0 C).
+
+def parse_q74_breach_temps_from_reason(reason: str) -> dict[str, float]:
+    """Parse breaching host temperatures from a thermal guard recontainment reason string.
+
+    Fails closed if the reason is not a strictly formatted ``THERMAL_GUARD_BREACH:[...]``
+    (or legacy ``<NAME>_<N>_GUARD_BREACH:[...]``) payload, contains trailing/unparsed tokens,
+    contains duplicate or unknown hosts, or reports a breach temperature below
+    ``HARD_STOP_CEILING_C`` (85.0 C).
     """
-    prefix = "PERSISTENT_48_GUARD_BREACH:"
-    if not reason.startswith(prefix):
+    m_prefix = _BREACH_REASON_PREFIX_RE.match(reason)
+    if m_prefix is None:
         raise ThermalSafetyError(
             f"Refusing to label unverified receipt as measured breach: {reason!r}"
         )
-    payload = reason[len(prefix) :]
+    payload = m_prefix.group(1)
     if not (payload.startswith("[") and payload.endswith("]")):
         raise ThermalSafetyError(
             f"Malformed breach reason payload (expected bracketed list): {reason!r}"
@@ -218,7 +231,7 @@ class FanRolloutRecord:
 
 @dataclass(frozen=True)
 class Q74TripHostEvidence:
-    """Real measured 2026-12-25T05:21-05:22Z Q74-48 thermal trip evidence per host."""
+    """Real measured 2026-12-25T05:21-05:22Z thermal trip evidence per host."""
 
     host: str
     rpm_post_phase2: float
@@ -502,7 +515,7 @@ def _missing_telemetry_gaps() -> tuple[MissingTelemetryGap, ...]:
             signal="Exact 05:22:15Z/05:22:32Z temps for 5 non-breaching QBMs "
             "(qbm-01, qbm-02, qbm-03, qbm-07, qbm-08)",
             status="UNMEASURED_RIGHT_CENSORED_BELOW_85C",
-            impact="Q74_48_RECONTAINMENT_RECEIPT.json logs only hosts >= 85.0 C "
+            impact="THERMAL_RECONTAINMENT_RECEIPT.json logs only hosts >= 85.0 C "
             "(qbm-04=85.0, qbm-05=90.0, qbm-06=86.0).",
             handling_in_twin="Marked null/censored in host evidence; excluded from point MSE "
             "at 05:22:15Z rather than imputed.",
@@ -511,8 +524,8 @@ def _missing_telemetry_gaps() -> tuple[MissingTelemetryGap, ...]:
             gap_id="MT-03",
             signal="Pre-burst 05:21:49Z die temps and 05:24Z per-host cooldown receipt",
             status="UNMEASURED_OVERWRITTEN_HEARTBEAT",
-            impact="PERSISTENT_48_GUARD_HEARTBEAT.json overwrites in place every 15 s; "
-            "05:24Z 60-64 C recovery is summary-only in watch ledger.",
+            impact="THERMAL_GUARD_HEARTBEAT.json overwrites in place every 15 s; "
+            "05:24Z 60-64 C recovery is summary-only in operator log.",
             handling_in_twin="Pre-burst 05:21:49Z marked null; ODE initializes causally from "
             "measured 05:18-05:21:49Z RAPL idle power without peeking at 05:21:59Z temp.",
         ),
@@ -551,7 +564,10 @@ def _missing_telemetry_gaps() -> tuple[MissingTelemetryGap, ...]:
         ),
         MissingTelemetryGap(
             gap_id="MT-07",
-            signal="Direct QBM wall-plug AC power & Slot 7 / Slot 12 clamp-meter RMS amps",
+            signal=(
+                "Direct QBM wall-plug AC power & rack circuit A / circuit B "
+                "clamp-meter RMS amps"
+            ),
             status="UNMEASURED_ELECTRICAL_CLEARANCE_NOT_GRANTED",
             impact="RAPL package/PSYS omits external brick losses; "
             "circuit RMS amps remain UNKNOWN.",
@@ -789,10 +805,10 @@ def extract_real_telemetry_from_disk(
         "estimated_breach_poll_utc": "2026-12-25T05:22:15Z",
         "breach_poll_estimation_note": (
             "Last healthy heartbeat was 05:21:59Z + 15 s guard sleep -> ~05:22:14-15Z poll; "
-            "recontain_all_to_f1_zero took kill_internal_s=15.045 s + ~1.5 s GH runner check "
+            "emergency recontainment took kill_internal_s=15.045 s + ~1.5 s runner check "
             "before writing recontained_utc=05:22:32Z."
         ),
-        "reason": q74_rec["reason"],
+        "reason": _normalize_breach_reason(str(q74_rec["reason"])),
         "kill_internal_s": float(q74_rec["kill_internal_s"]),
         "clean_f1_zero": bool(q74_rec["clean_f1_zero"]),
         "threshold_c": 85.0,
@@ -1045,7 +1061,7 @@ def extract_real_telemetry_from_disk(
         ),
         "Q74_BURST": _extract_wf(
             "Q74_BURST",
-            "Q74-48 16-shard trip burst (2026-12-25T05:22Z, hottest host qbm-05)",
+            "16-shard thermal trip burst (2026-12-25T05:22Z, hottest host qbm-05)",
             "qbm-05",
             8,
             2,

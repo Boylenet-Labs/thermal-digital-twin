@@ -1,6 +1,6 @@
 {
   "schema": "boylenet.qbm1250.thermal_digital_twin_report.v1",
-  "generated_utc": "2026-12-25T09:07:58Z",
+  "generated_utc": "2026-12-30T00:18:55Z",
   "simulation_provenance": "SIMULATED_OFFLINE_NO_LIVE_CLEARANCE",
   "live_clearance_granted": false,
   "electrical_clearance_status": "NOT_GRANTED",
@@ -15,39 +15,39 @@
     "external_holdout_observations_count": 63,
     "source_provenance": {
       "q74_recontainment": {
-        "path": "Q74_48_RECONTAINMENT_RECEIPT.json",
+        "path": "THERMAL_RECONTAINMENT_RECEIPT.json",
         "sha256": "4e5bd17fd98111110f1e4a3a75ab3a6f4b74e38bdb72f6be8048659a67776bcd",
         "bytes": 488
       },
       "q74_heartbeat": {
-        "path": "PERSISTENT_48_GUARD_HEARTBEAT.json",
+        "path": "THERMAL_GUARD_HEARTBEAT.json",
         "sha256": "1ff5c10942ef336c54096b27e2ad54cf58e2fa3f748647f0d380994fb5cbec7d",
         "bytes": 1433
       },
       "q74_activation": {
-        "path": "Q74_48_ACTIVATION_RECEIPT.json",
+        "path": "THERMAL_ACTIVATION_RECEIPT.json",
         "sha256": "869113b00ba80c8214b328b4663b89d882e93661bef1bad6654942276f69e558",
         "bytes": 2868
       },
       "q75_phase2_fans": {
-        "path": "PHASE2_COHORT_AND_8QBM_RECEIPT.json",
+        "path": "FAN_ROLLOUT_RECEIPT.json",
         "sha256": "9351a35a9a015e3fa87cbaade996732d091e233c7f56ce6cc558eeeae06c06a0",
         "bytes": 11141,
         "filename_redacted": true,
         "note": "Basename redacted for public release; SHA-256 digest matches the original Phase 2 fan rollout receipt verbatim."
       },
       "q69_c4_trace": {
-        "path": "Q68_1_STAGE_G_C4_TRACE.json",
+        "path": "C4_STAGE_TRACE.json",
         "sha256": "46db5d957897ec6302afd2686f844c8073146fe593550bd7aa62495c8f530a67",
         "bytes": 22038
       },
       "q70_c8_trace": {
-        "path": "Q70_C8_STAGE_G_TRACE.json",
+        "path": "C8_STAGE_TRACE.json",
         "sha256": "f06635473a5b168b30ad12031178bfbe4a999145cc3e92d06462e03aa721ef55",
         "bytes": 16970
       },
       "q71_c16_trace": {
-        "path": "Q71_C16_STAGE_G_TRACE.json",
+        "path": "C16_STAGE_TRACE.json",
         "sha256": "9afb6684206d066fc0b654beb097d9c20b8693379ed6f8e94b941609354fb760",
         "bytes": 12731
       },
@@ -87,8 +87,8 @@
     "q74_trip_summary": {
       "recontained_utc": "2026-12-25T05:22:32Z",
       "estimated_breach_poll_utc": "2026-12-25T05:22:15Z",
-      "breach_poll_estimation_note": "Last healthy heartbeat was 05:21:59Z + 15 s guard sleep -> ~05:22:14-15Z poll; recontain_all_to_f1_zero took kill_internal_s=15.045 s + ~1.5 s GH runner check before writing recontained_utc=05:22:32Z.",
-      "reason": "PERSISTENT_48_GUARD_BREACH:['qbm-04_TEMP_85.0C>=85.0C', 'qbm-05_TEMP_90.0C>=85.0C', 'qbm-06_TEMP_86.0C>=85.0C']",
+      "breach_poll_estimation_note": "Last healthy heartbeat was 05:21:59Z + 15 s guard sleep -> ~05:22:14-15Z poll; emergency recontainment took kill_internal_s=15.045 s + ~1.5 s runner check before writing recontained_utc=05:22:32Z.",
+      "reason": "THERMAL_GUARD_BREACH:['qbm-04_TEMP_85.0C>=85.0C', 'qbm-05_TEMP_90.0C>=85.0C', 'qbm-06_TEMP_86.0C>=85.0C']",
       "kill_internal_s": 15.045,
       "clean_f1_zero": true,
       "threshold_c": 85.0,
@@ -271,14 +271,14 @@
         "gap_id": "MT-02",
         "signal": "Exact 05:22:15Z/05:22:32Z temps for 5 non-breaching QBMs (qbm-01, qbm-02, qbm-03, qbm-07, qbm-08)",
         "status": "UNMEASURED_RIGHT_CENSORED_BELOW_85C",
-        "impact": "Q74_48_RECONTAINMENT_RECEIPT.json logs only hosts >= 85.0 C (qbm-04=85.0, qbm-05=90.0, qbm-06=86.0).",
+        "impact": "THERMAL_RECONTAINMENT_RECEIPT.json logs only hosts >= 85.0 C (qbm-04=85.0, qbm-05=90.0, qbm-06=86.0).",
         "handling_in_twin": "Marked null/censored in host evidence; excluded from point MSE at 05:22:15Z rather than imputed."
       },
       {
         "gap_id": "MT-03",
         "signal": "Pre-burst 05:21:49Z die temps and 05:24Z per-host cooldown receipt",
         "status": "UNMEASURED_OVERWRITTEN_HEARTBEAT",
-        "impact": "PERSISTENT_48_GUARD_HEARTBEAT.json overwrites in place every 15 s; 05:24Z 60-64 C recovery is summary-only in watch ledger.",
+        "impact": "THERMAL_GUARD_HEARTBEAT.json overwrites in place every 15 s; 05:24Z 60-64 C recovery is summary-only in operator log.",
         "handling_in_twin": "Pre-burst 05:21:49Z marked null; ODE initializes causally from measured 05:18-05:21:49Z RAPL idle power without peeking at 05:21:59Z temp."
       },
       {
@@ -304,7 +304,7 @@
       },
       {
         "gap_id": "MT-07",
-        "signal": "Direct QBM wall-plug AC power & Slot 7 / Slot 12 clamp-meter RMS amps",
+        "signal": "Direct QBM wall-plug AC power & rack circuit A / circuit B clamp-meter RMS amps",
         "status": "UNMEASURED_ELECTRICAL_CLEARANCE_NOT_GRANTED",
         "impact": "RAPL package/PSYS omits external brick losses; circuit RMS amps remain UNKNOWN.",
         "handling_in_twin": "Strictly offline thermal simulation only; EVERY simulated output carries SIMULATED_OFFLINE_NO_LIVE_CLEARANCE and live_clearance_granted=False."

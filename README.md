@@ -2,7 +2,7 @@
 
 > **NON-CLEARANCE NOTICE:** `SIMULATED_OFFLINE_NO_LIVE_CLEARANCE` — Strictly offline pure-stdlib simulation (`live_mutations = 0`, `live_clearance_granted = False`, `electrical_clearance = NOT_GRANTED`). Simulation results NEVER grant live electrical or thermal clearance. The `85.0 °C` hardware stop ceiling is immutable and can never be weakened.
 
-Pure Python standard-library (zero `numpy`/`scipy`/external runtime dependencies) 1-node & 2-node (CPU die + chassis heat-soak) RC thermal digital twin calibrated against real read-only Boylenet QBM1250 telemetry (`2026-12-25T00:22Z–05:22Z`, including the `05:22:32Z` Q74-48 thermal trip).
+Pure Python standard-library (zero `numpy`/`scipy`/external runtime dependencies) 1-node & 2-node (CPU die + chassis heat-soak) RC thermal digital twin calibrated against real read-only Boylenet QBM1250 telemetry (`2026-12-25T00:22Z–05:22Z`, including the `05:22:32Z` thermal trip).
 
 ## Pseudonymized Identifiers
 
@@ -50,7 +50,7 @@ PYTHONDONTWRITEBYTECODE=1 pytest -p no:cacheprovider -q
 
 ## 60 s vs 120 s Telemetry Cadence & Progressive Concurrency (`24 -> 28 -> 32`) Simulator
 
-`qbm_thermal_twin.cadence_hysteresis` couples the calibrated 2-node RC thermal model across an 8-host synthetic compute fleet (`qbm-01`..`qbm-08`) and 4 hypervisor rack-inlet probes (`hv-01`..`hv-04`, with `hv-01` quarantined fail-closed) to a fixed-rate non-overlapping telemetry poller and progressive concurrency hysteresis controller (`24 -> 28 -> 32`, `SIMULATED_OFFLINE_NO_LIVE_CLEARANCE`):
+`qbm_thermal_twin.cadence_hysteresis` couples the calibrated 2-node RC thermal model across an 8-host synthetic compute fleet (`qbm-01`..`qbm-08`) and 4 synthetic rack-inlet probes (`hv-01`..`hv-04`, an alias for `inlet-01`..`inlet-04`, with `hv-01` quarantined fail-closed) to a fixed-rate non-overlapping telemetry poller and progressive concurrency hysteresis controller (`24 -> 28 -> 32`, `SIMULATED_OFFLINE_NO_LIVE_CLEARANCE`):
 
 - **Why `60 s` cadence eliminates false-positive stale-telemetry trips:** Under back-to-back `68 s` slow-poll timeout faults (`2x 68 s`, healthy poll `4 s`), `120 s` cadence reaches `240.0 s` staleness (unmitigated peak `364.0 s`) and false-trips `STALE_TELEMETRY_ABORT` while all hosts remain thermally healthy (`< 70 °C`), whereas `60 s` cadence recovers at `200.0 s` peak telemetry age (`40.0 s` headroom below the immutable `240.0 s` ceiling) and completes `24 -> 28 -> 32` safely.
 - **Immutable Safety Invariants Preserved:** `FRESHNESS_ABORT_CEILING_S = 240.0 s` (`3x 68 s` consecutive timeouts or collector outage still aborts at exactly `240.0 s`) and `HARD_STOP_CEILING_C = 85.0 °C` (severe overload latches `THERMAL_85C_ABORT` to `C = 0`). Both ceilings reject weakening fail-closed and are `python3 -O` safe.
