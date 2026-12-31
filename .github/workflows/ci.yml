@@ -39,11 +39,24 @@ jobs:
       - name: Lint with ruff
         run: ruff check --no-cache .
 
+      - name: Check formatting with ruff
+        run: ruff format --check --no-cache .
+
       - name: Type-check with mypy
-        run: mypy --strict --no-incremental --cache-dir=/dev/null src/ tests/
+        run: >-
+          mypy --strict --warn-unreachable --warn-unused-ignores
+          --disallow-any-unimported --no-incremental --cache-dir=/dev/null
+          src/ tests/
 
       - name: Run tests
         run: PYTHONDONTWRITEBYTECODE=1 pytest -p no:cacheprovider -v
+
+      - name: Build wheel and smoke-test CLI in isolated venv
+        run: |
+          python -m pip wheel --no-deps -w "$RUNNER_TEMP/wheelhouse" .
+          python -m venv "$RUNNER_TEMP/smoke-venv"
+          "$RUNNER_TEMP/smoke-venv/bin/python" -m pip install --no-deps "$RUNNER_TEMP/wheelhouse"/qbm_thermal_twin-*.whl
+          "$RUNNER_TEMP/smoke-venv/bin/qbm-thermal-twin" --help
 
       - name: Verify release artifact checksums
         run: sha256sum -c SHA256SUMS.txt

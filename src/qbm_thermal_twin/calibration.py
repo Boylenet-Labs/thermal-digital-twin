@@ -179,11 +179,7 @@ def fit_regime_rpm_means(episodes: Sequence[ThermalEpisode]) -> dict[str, float]
     for ep in episodes:
         if ep.rpm is not None and ep.rpm_measured:
             by_regime[ep.regime].append(require_rpm(ep.rpm, f"{ep.episode_id}.rpm"))
-    return {
-        regime: sum(vals) / len(vals)
-        for regime, vals in sorted(by_regime.items())
-        if vals
-    }
+    return {regime: sum(vals) / len(vals) for regime, vals in sorted(by_regime.items()) if vals}
 
 
 def apply_regime_rpm_imputation(
@@ -533,22 +529,22 @@ def coordinate_descent_polish(
 
 
 ONE_NODE_BOUNDS: tuple[tuple[float, float], ...] = (
-    (2.0, 200.0),   # C_die [J/K]
-    (0.05, 6.0),    # R_da_inf [K/W]
-    (0.05, 6.0),    # R_da_0 [K/W]
-    (0.10, 2.0),    # alpha [-]
+    (2.0, 200.0),  # C_die [J/K]
+    (0.05, 6.0),  # R_da_inf [K/W]
+    (0.05, 6.0),  # R_da_0 [K/W]
+    (0.10, 2.0),  # alpha [-]
 )
 ONE_NODE_INIT: tuple[float, ...] = (25.0, 0.30, 0.80, 0.80)
 
 TWO_NODE_BOUNDS: tuple[tuple[float, float], ...] = (
-    (2.0, 120.0),    # C_die [J/K]
-    (150.0, 2500.0), # C_ch [J/K]
-    (0.05, 3.0),     # R_dc [K/W]
-    (0.10, 10.0),    # R_da_inf [K/W]
-    (0.10, 10.0),    # R_da_0 [K/W]
-    (0.20, 10.0),    # R_ca_inf [K/W]
-    (0.20, 10.0),    # R_ca_0 [K/W]
-    (0.10, 2.0),     # alpha [-]
+    (2.0, 120.0),  # C_die [J/K]
+    (150.0, 2500.0),  # C_ch [J/K]
+    (0.05, 3.0),  # R_dc [K/W]
+    (0.10, 10.0),  # R_da_inf [K/W]
+    (0.10, 10.0),  # R_da_0 [K/W]
+    (0.20, 10.0),  # R_ca_inf [K/W]
+    (0.20, 10.0),  # R_ca_0 [K/W]
+    (0.10, 2.0),  # alpha [-]
 )
 TWO_NODE_INIT: tuple[float, ...] = (6.0, 1100.0, 0.60, 2.0, 0.80, 3.5, 1.5, 0.90)
 
@@ -764,9 +760,7 @@ def _run_lono_cv(
                 train_hosts=train_hosts,
                 n_train_obs=sum(len(ep.observations) for ep in train_eps),
                 n_test_obs=len(fold_preds),
-                fold_imputed_rpm_by_regime={
-                    k: round(v, 4) for k, v in fold_rpm_means.items()
-                },
+                fold_imputed_rpm_by_regime={k: round(v, 4) for k, v in fold_rpm_means.items()},
                 params={k: round(v, 5) for k, v in fold_p.to_dict().items()},
                 metrics=fold_metrics,
             )
@@ -793,9 +787,7 @@ def _run_lono_cv(
 
     result = ModelCalibrationResult(
         model_type=model_type,
-        full_fit_imputed_rpm_by_regime={
-            k: round(v, 4) for k, v in full_rpm_means.items()
-        },
+        full_fit_imputed_rpm_by_regime={k: round(v, 4) for k, v in full_rpm_means.items()},
         full_fit_params={k: round(v, 5) for k, v in full_params.to_dict().items()},
         full_fit_metrics=full_metrics,
         lono_overall_metrics=lono_overall,

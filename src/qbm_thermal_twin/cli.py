@@ -11,7 +11,12 @@ from collections.abc import Sequence
 from .admission_guard import AdmissionGuardConfig, simulate_progressive_recovery
 from .cadence_hysteresis import compare_60s_vs_120s_cadence
 from .calibration import run_full_calibration_and_lono_cv
-from .reporting import build_json_report, render_html_report, render_markdown_memo
+from .reporting import (
+    build_json_report,
+    render_html_report,
+    render_markdown_memo,
+    resolve_generated_utc,
+)
 from .safety import SIMULATION_LABEL, ThermalSafetyError, dumps_strict_json
 from .scenarios import run_scenario_suite
 from .telemetry import (
@@ -51,9 +56,7 @@ def _cmd_extract(args: argparse.Namespace) -> int:
 def _cmd_report(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     if args.from_disk:
         if not (args.receipts_dir and args.power_dir and args.envelope_json):
-            parser.error(
-                "--from-disk requires --receipts-dir, --power-dir, and --envelope-json."
-            )
+            parser.error("--from-disk requires --receipts-dir, --power-dir, and --envelope-json.")
         dataset = extract_real_telemetry_from_disk(
             receipts_dir=pathlib.Path(args.receipts_dir),
             power_dir=pathlib.Path(args.power_dir),
@@ -70,14 +73,18 @@ def _cmd_report(args: argparse.Namespace, parser: argparse.ArgumentParser) -> in
     out_dir = pathlib.Path(args.output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    json_doc = build_json_report(dataset, cal, scenarios, t85)
+    gen_utc = resolve_generated_utc(args.generated_utc)
+    json_doc = build_json_report(dataset, cal, scenarios, t85, generated_utc=gen_utc)
     json_path = out_dir / "thermal_twin_report.json"
     md_path = out_dir / "THERMAL_TWIN_MEMO.md"
     html_path = out_dir / "thermal_twin_report.html"
 
     json_path.write_text(dumps_strict_json(json_doc), encoding="utf-8")
     md_path.write_text(render_markdown_memo(dataset, cal, scenarios, t85), encoding="utf-8")
-    html_path.write_text(render_html_report(dataset, cal, scenarios, t85), encoding="utf-8")
+    html_path.write_text(
+        render_html_report(dataset, cal, scenarios, t85, generated_utc=gen_utc),
+        encoding="utf-8",
+    )
 
     m2 = cal.two_node.lono_overall_metrics
     m1 = cal.one_node.lono_overall_metrics
@@ -223,6 +230,14 @@ def build_parser() -> argparse.ArgumentParser:
         type=float,
         default=1.0,
         help="RK4 time step [s] during final prediction/LONO evaluation (default 1.0).",
+    )
+    p_rep.add_argument(
+        "--generated-utc",
+        default=None,
+        help=(
+            "Deterministic UTC timestamp (YYYY-MM-DDTHH:MM:SSZ) for JSON/HTML reports; "
+            "falls back to SOURCE_DATE_EPOCH when unset."
+        ),
     )
     p_rep.set_defaults(func=_cmd_report)
 

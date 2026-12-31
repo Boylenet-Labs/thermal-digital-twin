@@ -11,13 +11,21 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import json
+import math
 import pathlib
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass
-from typing import Any
+from typing import Any, NoReturn
 
-from .safety import HARD_STOP_CEILING_C, ThermalSafetyError, dumps_strict_json, require_finite
+from .safety import (
+    HARD_STOP_CEILING_C,
+    ThermalSafetyError,
+    dumps_strict_json,
+    require_finite,
+    require_non_negative,
+    require_rpm,
+)
 
 QBM_HOSTS: tuple[str, ...] = (
     "qbm-01",
@@ -55,23 +63,17 @@ RECEIPT_LAYOUT: dict[str, str] = {
     "f1_c1_receipt": "f1_soak/F1_C1_SOAK_RECEIPT.json",
 }
 
-BUNDLED_SNAPSHOT_PATH = pathlib.Path(__file__).resolve().parent / "data" / (
-    "qbm1250_real_telemetry_snapshot.json"
+BUNDLED_SNAPSHOT_PATH = (
+    pathlib.Path(__file__).resolve().parent / "data" / ("qbm1250_real_telemetry_snapshot.json")
 )
 
 PINNED_Q74_RECONTAINMENT_UTC = "2026-12-25T05:22:32Z"
-PINNED_Q74_RECONTAINMENT_SHA256 = (
-    "4e5bd17fd98111110f1e4a3a75ab3a6f4b74e38bdb72f6be8048659a67776bcd"
-)
+PINNED_Q74_RECONTAINMENT_SHA256 = "4e5bd17fd98111110f1e4a3a75ab3a6f4b74e38bdb72f6be8048659a67776bcd"
 PINNED_Q74_HEARTBEAT_UTC = "2026-12-25T05:21:59Z"
-PINNED_Q74_HEARTBEAT_SHA256 = (
-    "1ff5c10942ef336c54096b27e2ad54cf58e2fa3f748647f0d380994fb5cbec7d"
-)
+PINNED_Q74_HEARTBEAT_SHA256 = "1ff5c10942ef336c54096b27e2ad54cf58e2fa3f748647f0d380994fb5cbec7d"
 _CANONICAL_BREACH_PREFIX = "THERMAL_GUARD_BREACH:"
 _LEGACY_BREACH_REASON_PREFIX_RE = re.compile(r"^[A-Z]+_\d+_GUARD_BREACH:(.*)$")
-_BREACH_REASON_TOKEN_RE = re.compile(
-    r"^'([A-Za-z0-9._-]+)_TEMP_([0-9]+(?:\.[0-9]+)?)C>=85\.0C'$"
-)
+_BREACH_REASON_TOKEN_RE = re.compile(r"^'([A-Za-z0-9._-]+)_TEMP_([0-9]+(?:\.[0-9]+)?)C>=85\.0C'$")
 
 
 def _normalize_breach_reason(reason: str, *, allow_legacy_prefix: bool = False) -> str:
@@ -181,6 +183,40 @@ def _require_no_raw_identifiers(
     survivors = [raw for raw in host_aliases if raw.lower() not in public and raw.lower() in dumped]
     if survivors:
         raise ThermalSafetyError(f"Raw identifier(s) survived pseudonymization: {survivors}")
+
+
+def _reject_nonfinite_json_constant(token: str) -> NoReturn:
+    """Fail-closed ``json.loads(parse_constant=...)`` hook rejecting NaN/Infinity tokens."""
+    raise ThermalSafetyError(f"Non-finite JSON constant is forbidden: {token!r}")
+
+
+def _validate_json_value(obj: object, name: str) -> Any:
+    """Recursively validate JSON-compatible values and reject non-finite floats / non-str keys."""
+    if obj is None or isinstance(obj, (bool, str, int)):
+        return obj
+    if isinstance(obj, float):
+        if not math.isfinite(obj):
+            raise ThermalSafetyError(f"{name} must be finite, got {obj!r}")
+        return obj
+    if isinstance(obj, list):
+        return [_validate_json_value(item, f"{name}[{idx}]") for idx, item in enumerate(obj)]
+    if isinstance(obj, dict):
+        return _validate_json_map(obj, name)
+    raise ThermalSafetyError(
+        f"{name} must contain only JSON-compatible values, got {type(obj).__name__}"
+    )
+
+
+def _validate_json_map(obj: object, name: str) -> dict[str, Any]:
+    """Validate that ``obj`` is a JSON object with ``str`` keys and finite nested values."""
+    if not isinstance(obj, dict):
+        raise ThermalSafetyError(f"{name} must be a JSON object")
+    out: dict[str, Any] = {}
+    for k, v in obj.items():
+        if not isinstance(k, str):
+            raise ThermalSafetyError(f"{name} mapping keys must be str, got {type(k).__name__}")
+        out[k] = _validate_json_value(v, f"{name}[{k!r}]")
+    return out
 
 
 def parse_utc_ts(ts_utc: str) -> float:
@@ -445,60 +481,335 @@ class QbmTelemetryDataset:
 
     @classmethod
     def from_dict(cls, doc: dict[str, Any]) -> QbmTelemetryDataset:
-        def _load_ep(item: dict[str, Any]) -> ThermalEpisode:
-            return ThermalEpisode(
-                episode_id=str(item["episode_id"]),
-                host=str(item["host"]),
-                regime=str(item["regime"]),
-                rpm=float(item["rpm"]) if item["rpm"] is not None else None,
-                rpm_measured=bool(item["rpm_measured"]),
-                t0_utc=str(item["t0_utc"]),
-                t0_epoch_s=float(item["t0_epoch_s"]),
-                duration_s=float(item["duration_s"]),
-                power_offset_s=tuple(float(x) for x in item["power_offset_s"]),
-                power_pkg_w=tuple(float(x) for x in item["power_pkg_w"]),
-                ambient_offset_s=tuple(float(x) for x in item["ambient_offset_s"]),
-                ambient_c=tuple(float(x) for x in item["ambient_c"]),
-                observations=tuple(
+        def _req_map(obj: object, name: str) -> dict[str, Any]:
+            if not isinstance(obj, dict):
+                raise ThermalSafetyError(f"{name} must be a JSON object")
+            return obj
+
+        def _req_keys(obj: dict[str, Any], expected: set[str], name: str) -> None:
+            missing = sorted(expected - set(obj))
+            extra = sorted(set(obj) - expected)
+            if missing or extra:
+                raise ThermalSafetyError(f"{name} keys mismatch (missing={missing}, extra={extra})")
+
+        def _req_list(obj: object, name: str) -> list[Any]:
+            if not isinstance(obj, list):
+                raise ThermalSafetyError(f"{name} must be a JSON array")
+            return obj
+
+        def _req_str(obj: object, name: str, *, allow_empty: bool = False) -> str:
+            if not isinstance(obj, str) or (not allow_empty and not obj.strip()):
+                raise ThermalSafetyError(f"{name} must be a non-empty string")
+            return obj
+
+        def _req_bool(obj: object, name: str) -> bool:
+            if not isinstance(obj, bool):
+                raise ThermalSafetyError(f"{name} must be a bool")
+            return obj
+
+        def _req_int(obj: object, name: str, *, minimum: int | None = None) -> int:
+            if isinstance(obj, bool) or not isinstance(obj, int):
+                raise ThermalSafetyError(f"{name} must be an int")
+            if minimum is not None and obj < minimum:
+                raise ThermalSafetyError(f"{name} must be >= {minimum}")
+            return obj
+
+        def _req_num(obj: Any, name: str) -> float:
+            return require_finite(obj, name)
+
+        def _req_opt_num(obj: Any, name: str) -> float | None:
+            return None if obj is None else require_finite(obj, name)
+
+        def _req_series(obj: Any, name: str) -> tuple[float, ...]:
+            seq = _req_list(obj, name)
+            if not seq:
+                raise ThermalSafetyError(f"{name} must be non-empty")
+            return tuple(require_finite(x, f"{name}[{idx}]") for idx, x in enumerate(seq))
+
+        root = _req_map(doc, "dataset")
+        _req_keys(
+            root,
+            {
+                "schema",
+                "extracted_utc",
+                "source_provenance",
+                "q74_trip_summary",
+                "q74_trip_hosts",
+                "fan_rollout",
+                "calibration_episodes",
+                "external_holdout_episodes",
+                "workload_waveforms",
+                "missing_telemetry_gaps",
+            },
+            "dataset",
+        )
+
+        def _load_ep(raw: Any, idx: int, group: str) -> ThermalEpisode:
+            item = _req_map(raw, f"{group}[{idx}]")
+            _req_keys(
+                item,
+                {
+                    "episode_id",
+                    "host",
+                    "regime",
+                    "rpm",
+                    "rpm_measured",
+                    "t0_utc",
+                    "t0_epoch_s",
+                    "duration_s",
+                    "power_offset_s",
+                    "power_pkg_w",
+                    "ambient_offset_s",
+                    "ambient_c",
+                    "observations",
+                },
+                f"{group}[{idx}]",
+            )
+            ep_label = f"{group}[{idx}]"
+            p_off = _req_series(item["power_offset_s"], f"{ep_label}.power_offset_s")
+            p_w = _req_series(item["power_pkg_w"], f"{ep_label}.power_pkg_w")
+            if len(p_off) != len(p_w):
+                raise ThermalSafetyError(
+                    f"{ep_label}: power_offset_s ({len(p_off)}) != power_pkg_w ({len(p_w)})"
+                )
+            a_off = _req_series(item["ambient_offset_s"], f"{ep_label}.ambient_offset_s")
+            a_c = _req_series(item["ambient_c"], f"{ep_label}.ambient_c")
+            if len(a_off) != len(a_c):
+                raise ThermalSafetyError(
+                    f"{ep_label}: ambient_offset_s ({len(a_off)}) != ambient_c ({len(a_c)})"
+                )
+            raw_obs = _req_list(item["observations"], f"{ep_label}.observations")
+            obs_list: list[ThermalObservation] = []
+            for o_idx, raw_o in enumerate(raw_obs):
+                o_item = _req_map(raw_o, f"{ep_label}.observations[{o_idx}]")
+                _req_keys(
+                    o_item,
+                    {"offset_s", "ts_utc", "temp_c", "sub_run"},
+                    f"{ep_label}.observations[{o_idx}]",
+                )
+                obs_list.append(
                     ThermalObservation(
-                        offset_s=float(o["offset_s"]),
-                        ts_utc=str(o["ts_utc"]),
-                        temp_c=float(o["temp_c"]),
-                        sub_run=str(o["sub_run"]),
+                        offset_s=_req_num(
+                            o_item["offset_s"], f"{ep_label}.observations[{o_idx}].offset_s"
+                        ),
+                        ts_utc=_req_str(
+                            o_item["ts_utc"], f"{ep_label}.observations[{o_idx}].ts_utc"
+                        ),
+                        temp_c=_req_num(
+                            o_item["temp_c"], f"{ep_label}.observations[{o_idx}].temp_c"
+                        ),
+                        sub_run=_req_str(
+                            o_item["sub_run"], f"{ep_label}.observations[{o_idx}].sub_run"
+                        ),
                     )
-                    for o in item["observations"]
-                ),
+                )
+            rpm_val = None if item["rpm"] is None else require_rpm(item["rpm"], f"{ep_label}.rpm")
+            return ThermalEpisode(
+                episode_id=_req_str(item["episode_id"], f"{ep_label}.episode_id"),
+                host=_req_str(item["host"], f"{ep_label}.host"),
+                regime=_req_str(item["regime"], f"{ep_label}.regime"),
+                rpm=rpm_val,
+                rpm_measured=_req_bool(item["rpm_measured"], f"{ep_label}.rpm_measured"),
+                t0_utc=_req_str(item["t0_utc"], f"{ep_label}.t0_utc"),
+                t0_epoch_s=_req_num(item["t0_epoch_s"], f"{ep_label}.t0_epoch_s"),
+                duration_s=require_non_negative(item["duration_s"], f"{ep_label}.duration_s"),
+                power_offset_s=p_off,
+                power_pkg_w=p_w,
+                ambient_offset_s=a_off,
+                ambient_c=a_c,
+                observations=tuple(obs_list),
             )
 
-        waveforms = {
-            k: WorkloadPowerWaveform(
-                config=str(v["config"]),
-                source_run=str(v["source_run"]),
-                source_host=str(v["source_host"]),
-                active_hosts=int(v["active_hosts"]),
-                slots_per_host=int(v["slots_per_host"]),
-                duration_s=float(v["duration_s"]),
-                mean_pkg_w=float(v["mean_pkg_w"]),
-                peak_pkg_w=float(v["peak_pkg_w"]),
-                idle_pkg_w=float(v["idle_pkg_w"]),
-                offset_s=tuple(float(x) for x in v["offset_s"]),
-                pkg_w=tuple(float(x) for x in v["pkg_w"]),
+        def _load_trip_host(raw: Any, idx: int) -> Q74TripHostEvidence:
+            label = f"q74_trip_hosts[{idx}]"
+            x = _req_map(raw, label)
+            _req_keys(
+                x,
+                {
+                    "host",
+                    "rpm_post_phase2",
+                    "rpm_during_burst",
+                    "rpm_during_burst_status",
+                    "t_idle_0331z_c",
+                    "t_pre_052149z_c",
+                    "t_pre_052149z_status",
+                    "t_hb_052159z_c",
+                    "t_breach_052215z_c",
+                    "t_breach_052215z_status",
+                    "breached_85c",
+                    "p_pkg_052149z_w",
+                    "p_pkg_052201z_w",
+                    "p_pkg_052213z_w",
+                    "p_pkg_052225z_w",
+                    "p_pkg_052237z_w",
+                    "p_pkg_052249z_w",
+                    "p_psys_052149z_w",
+                    "p_psys_052213z_w",
+                },
+                label,
             )
-            for k, v in doc["workload_waveforms"].items()
-        }
+            return Q74TripHostEvidence(
+                host=_req_str(x["host"], f"{label}.host"),
+                rpm_post_phase2=require_rpm(x["rpm_post_phase2"], f"{label}.rpm_post_phase2"),
+                rpm_during_burst=(
+                    None
+                    if x["rpm_during_burst"] is None
+                    else require_rpm(x["rpm_during_burst"], f"{label}.rpm_during_burst")
+                ),
+                rpm_during_burst_status=_req_str(
+                    x["rpm_during_burst_status"], f"{label}.rpm_during_burst_status"
+                ),
+                t_idle_0331z_c=_req_num(x["t_idle_0331z_c"], f"{label}.t_idle_0331z_c"),
+                t_pre_052149z_c=_req_opt_num(x["t_pre_052149z_c"], f"{label}.t_pre_052149z_c"),
+                t_pre_052149z_status=_req_str(
+                    x["t_pre_052149z_status"], f"{label}.t_pre_052149z_status"
+                ),
+                t_hb_052159z_c=_req_num(x["t_hb_052159z_c"], f"{label}.t_hb_052159z_c"),
+                t_breach_052215z_c=_req_opt_num(
+                    x["t_breach_052215z_c"], f"{label}.t_breach_052215z_c"
+                ),
+                t_breach_052215z_status=_req_str(
+                    x["t_breach_052215z_status"], f"{label}.t_breach_052215z_status"
+                ),
+                breached_85c=_req_bool(x["breached_85c"], f"{label}.breached_85c"),
+                p_pkg_052149z_w=_req_num(x["p_pkg_052149z_w"], f"{label}.p_pkg_052149z_w"),
+                p_pkg_052201z_w=_req_num(x["p_pkg_052201z_w"], f"{label}.p_pkg_052201z_w"),
+                p_pkg_052213z_w=_req_num(x["p_pkg_052213z_w"], f"{label}.p_pkg_052213z_w"),
+                p_pkg_052225z_w=_req_num(x["p_pkg_052225z_w"], f"{label}.p_pkg_052225z_w"),
+                p_pkg_052237z_w=_req_num(x["p_pkg_052237z_w"], f"{label}.p_pkg_052237z_w"),
+                p_pkg_052249z_w=_req_num(x["p_pkg_052249z_w"], f"{label}.p_pkg_052249z_w"),
+                p_psys_052149z_w=_req_num(x["p_psys_052149z_w"], f"{label}.p_psys_052149z_w"),
+                p_psys_052213z_w=_req_num(x["p_psys_052213z_w"], f"{label}.p_psys_052213z_w"),
+            )
+
+        def _load_fan_record(raw: Any, idx: int) -> FanRolloutRecord:
+            label = f"fan_rollout[{idx}]"
+            x = _req_map(raw, label)
+            _req_keys(
+                x,
+                {
+                    "host",
+                    "completed_utc",
+                    "pre_fan_ctrl_ovrd",
+                    "pre_pwm1",
+                    "pre_rpm",
+                    "pre_max_temp_c",
+                    "pre_rpm_note",
+                    "post_fan_ctrl_ovrd",
+                    "post_pwm1",
+                    "post_rpm",
+                    "post_max_temp_c",
+                    "post_uptime",
+                    "nearest_pkg_w",
+                    "nearest_psys_w",
+                },
+                label,
+            )
+            return FanRolloutRecord(
+                host=_req_str(x["host"], f"{label}.host"),
+                completed_utc=_req_str(x["completed_utc"], f"{label}.completed_utc"),
+                pre_fan_ctrl_ovrd=_req_str(x["pre_fan_ctrl_ovrd"], f"{label}.pre_fan_ctrl_ovrd"),
+                pre_pwm1=_req_int(x["pre_pwm1"], f"{label}.pre_pwm1", minimum=0),
+                pre_rpm=(
+                    None if x["pre_rpm"] is None else require_rpm(x["pre_rpm"], f"{label}.pre_rpm")
+                ),
+                pre_max_temp_c=_req_opt_num(x["pre_max_temp_c"], f"{label}.pre_max_temp_c"),
+                pre_rpm_note=_req_str(x["pre_rpm_note"], f"{label}.pre_rpm_note", allow_empty=True),
+                post_fan_ctrl_ovrd=_req_str(x["post_fan_ctrl_ovrd"], f"{label}.post_fan_ctrl_ovrd"),
+                post_pwm1=_req_int(x["post_pwm1"], f"{label}.post_pwm1", minimum=0),
+                post_rpm=require_rpm(x["post_rpm"], f"{label}.post_rpm"),
+                post_max_temp_c=_req_num(x["post_max_temp_c"], f"{label}.post_max_temp_c"),
+                post_uptime=_req_str(x["post_uptime"], f"{label}.post_uptime"),
+                nearest_pkg_w=_req_opt_num(x["nearest_pkg_w"], f"{label}.nearest_pkg_w"),
+                nearest_psys_w=_req_opt_num(x["nearest_psys_w"], f"{label}.nearest_psys_w"),
+            )
+
+        def _load_gap(raw: Any, idx: int) -> MissingTelemetryGap:
+            label = f"missing_telemetry_gaps[{idx}]"
+            x = _req_map(raw, label)
+            _req_keys(x, {"gap_id", "signal", "status", "impact", "handling_in_twin"}, label)
+            return MissingTelemetryGap(
+                gap_id=_req_str(x["gap_id"], f"{label}.gap_id"),
+                signal=_req_str(x["signal"], f"{label}.signal"),
+                status=_req_str(x["status"], f"{label}.status"),
+                impact=_req_str(x["impact"], f"{label}.impact"),
+                handling_in_twin=_req_str(x["handling_in_twin"], f"{label}.handling_in_twin"),
+            )
+
+        wf_root = _req_map(root["workload_waveforms"], "workload_waveforms")
+        waveforms: dict[str, WorkloadPowerWaveform] = {}
+        for k, raw_v in wf_root.items():
+            wf_key = _req_str(k, "workload_waveforms key")
+            label = f"workload_waveforms[{wf_key!r}]"
+            v = _req_map(raw_v, label)
+            _req_keys(
+                v,
+                {
+                    "config",
+                    "source_run",
+                    "source_host",
+                    "active_hosts",
+                    "slots_per_host",
+                    "duration_s",
+                    "mean_pkg_w",
+                    "peak_pkg_w",
+                    "idle_pkg_w",
+                    "offset_s",
+                    "pkg_w",
+                },
+                label,
+            )
+            w_off = _req_series(v["offset_s"], f"{label}.offset_s")
+            w_pkg = _req_series(v["pkg_w"], f"{label}.pkg_w")
+            if len(w_off) != len(w_pkg):
+                raise ThermalSafetyError(
+                    f"{label}: offset_s ({len(w_off)}) != pkg_w ({len(w_pkg)})"
+                )
+            waveforms[wf_key] = WorkloadPowerWaveform(
+                config=_req_str(v["config"], f"{label}.config"),
+                source_run=_req_str(v["source_run"], f"{label}.source_run"),
+                source_host=_req_str(v["source_host"], f"{label}.source_host"),
+                active_hosts=_req_int(v["active_hosts"], f"{label}.active_hosts", minimum=0),
+                slots_per_host=_req_int(v["slots_per_host"], f"{label}.slots_per_host", minimum=0),
+                duration_s=require_non_negative(v["duration_s"], f"{label}.duration_s"),
+                mean_pkg_w=_req_num(v["mean_pkg_w"], f"{label}.mean_pkg_w"),
+                peak_pkg_w=_req_num(v["peak_pkg_w"], f"{label}.peak_pkg_w"),
+                idle_pkg_w=_req_num(v["idle_pkg_w"], f"{label}.idle_pkg_w"),
+                offset_s=w_off,
+                pkg_w=w_pkg,
+            )
 
         return cls(
-            schema=str(doc["schema"]),
-            extracted_utc=str(doc["extracted_utc"]),
-            source_provenance=dict(doc["source_provenance"]),
-            q74_trip_summary=dict(doc["q74_trip_summary"]),
-            q74_trip_hosts=tuple(Q74TripHostEvidence(**x) for x in doc["q74_trip_hosts"]),
-            fan_rollout=tuple(FanRolloutRecord(**x) for x in doc["fan_rollout"]),
-            calibration_episodes=tuple(_load_ep(x) for x in doc["calibration_episodes"]),
-            external_holdout_episodes=tuple(_load_ep(x) for x in doc["external_holdout_episodes"]),
+            schema=_req_str(root["schema"], "schema"),
+            extracted_utc=_req_str(root["extracted_utc"], "extracted_utc"),
+            source_provenance=_validate_json_map(root["source_provenance"], "source_provenance"),
+            q74_trip_summary=_validate_json_map(root["q74_trip_summary"], "q74_trip_summary"),
+            q74_trip_hosts=tuple(
+                _load_trip_host(x, i)
+                for i, x in enumerate(_req_list(root["q74_trip_hosts"], "q74_trip_hosts"))
+            ),
+            fan_rollout=tuple(
+                _load_fan_record(x, i)
+                for i, x in enumerate(_req_list(root["fan_rollout"], "fan_rollout"))
+            ),
+            calibration_episodes=tuple(
+                _load_ep(x, i, "calibration_episodes")
+                for i, x in enumerate(
+                    _req_list(root["calibration_episodes"], "calibration_episodes")
+                )
+            ),
+            external_holdout_episodes=tuple(
+                _load_ep(x, i, "external_holdout_episodes")
+                for i, x in enumerate(
+                    _req_list(root["external_holdout_episodes"], "external_holdout_episodes")
+                )
+            ),
             workload_waveforms=waveforms,
             missing_telemetry_gaps=tuple(
-                MissingTelemetryGap(**x) for x in doc["missing_telemetry_gaps"]
+                _load_gap(x, i)
+                for i, x in enumerate(
+                    _req_list(root["missing_telemetry_gaps"], "missing_telemetry_gaps")
+                )
             ),
         )
 
@@ -573,8 +884,7 @@ def _missing_telemetry_gaps() -> tuple[MissingTelemetryGap, ...]:
         MissingTelemetryGap(
             gap_id="MT-07",
             signal=(
-                "Direct QBM wall-plug AC power & rack circuit A / circuit B "
-                "clamp-meter RMS amps"
+                "Direct QBM wall-plug AC power & rack circuit A / circuit B clamp-meter RMS amps"
             ),
             status="UNMEASURED_ELECTRICAL_CLEARANCE_NOT_GRANTED",
             impact="RAPL package/PSYS omits external brick losses; "
@@ -616,7 +926,12 @@ def extract_real_telemetry_from_disk(
     provenance_files: dict[str, Any] = {}
     docs: dict[str, Any] = {}
     for key, p in receipt_paths.items():
-        docs[key] = pseudonymize(json.loads(p.read_text(encoding="utf-8")))
+        docs[key] = pseudonymize(
+            json.loads(
+                p.read_text(encoding="utf-8"),
+                parse_constant=_reject_nonfinite_json_constant,
+            )
+        )
         provenance_files[key] = {
             "path": p.name,
             "sha256": _sha256_file(p),
@@ -681,7 +996,7 @@ def extract_real_telemetry_from_disk(
             for line in fh:
                 if '"2026-12-25T0' not in line:
                     continue
-                rec = json.loads(line)
+                rec = json.loads(line, parse_constant=_reject_nonfinite_json_constant)
                 ts = rec["timestamp_utc"]
                 if "2026-12-25T00:20:00Z" <= ts <= "2026-12-25T05:30:00Z":
                     hosts = pseudonymize(rec.get("hosts", {}))
@@ -830,21 +1145,11 @@ def extract_real_telemetry_from_disk(
         "threshold_c": 85.0,
         "breaching_hosts": breach_temps_c,
         "non_breaching_hosts_censored_below_85c": [h for h in QBM_HOSTS if h not in breach_temps_c],
-        "qbm8_pkg_sum_052149z_w": round(
-            sum(x.p_pkg_052149z_w for x in q74_hosts), 2
-        ),
-        "qbm8_pkg_sum_052201z_w": round(
-            sum(x.p_pkg_052201z_w for x in q74_hosts), 2
-        ),
-        "qbm8_pkg_sum_052213z_w": round(
-            sum(x.p_pkg_052213z_w for x in q74_hosts), 2
-        ),
-        "qbm8_psys_sum_052149z_w": round(
-            sum(x.p_psys_052149z_w for x in q74_hosts), 2
-        ),
-        "qbm8_psys_sum_052213z_w": round(
-            sum(x.p_psys_052213z_w for x in q74_hosts), 2
-        ),
+        "qbm8_pkg_sum_052149z_w": round(sum(x.p_pkg_052149z_w for x in q74_hosts), 2),
+        "qbm8_pkg_sum_052201z_w": round(sum(x.p_pkg_052201z_w for x in q74_hosts), 2),
+        "qbm8_pkg_sum_052213z_w": round(sum(x.p_pkg_052213z_w for x in q74_hosts), 2),
+        "qbm8_psys_sum_052149z_w": round(sum(x.p_psys_052149z_w for x in q74_hosts), 2),
+        "qbm8_psys_sum_052213z_w": round(sum(x.p_psys_052213z_w for x in q74_hosts), 2),
         "esxi_inlets_052159z_c": q74_hb["esxi_inlets_c"],
         "valid_inlet_proxy_052159z_c": round(_valid_esxi_inlet_mean(q74_hb["esxi_inlets_c"]), 2),
         "inlet_01_quarantined": True,
@@ -945,8 +1250,13 @@ def extract_real_telemetry_from_disk(
                 regime="1680_rpm_settled_idle",
                 rpm=rpm_low_map[h],
                 rpm_measured=True,
-                raw_obs=[(act_ts, float(q74_act["post_telemetry"]["hosts"][h]["max_temp_c"]),
-                          "Q74_act_idle")],
+                raw_obs=[
+                    (
+                        act_ts,
+                        float(q74_act["post_telemetry"]["hosts"][h]["max_temp_c"]),
+                        "Q74_act_idle",
+                    )
+                ],
                 ambient_pts=[(t_act - 180.0, act_amb)],
                 pre_s=180.0,
             )
@@ -1116,5 +1426,8 @@ def load_bundled_telemetry(
     path: pathlib.Path = BUNDLED_SNAPSHOT_PATH,
 ) -> QbmTelemetryDataset:
     """Load the hermetic bundled real-telemetry snapshot from disk."""
-    doc = json.loads(path.read_text(encoding="utf-8"))
+    doc = json.loads(
+        path.read_text(encoding="utf-8"),
+        parse_constant=_reject_nonfinite_json_constant,
+    )
     return QbmTelemetryDataset.from_dict(doc)

@@ -604,4 +604,3 @@ def test_recovery_state_rejects_soak_anchor_at_or_before_changed_at() -> None:
     assert decision.admission == guard.ADMIT
     assert decision.reason == guard.HOLD_SOAK
     assert decision.admitted_slots == 1
-

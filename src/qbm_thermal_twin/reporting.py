@@ -9,6 +9,8 @@ from __future__ import annotations
 import datetime as dt
 import html
 import math
+import os
+import re
 from typing import Any
 
 from .calibration import FullCalibrationSuite
@@ -17,9 +19,46 @@ from .safety import (
     HARD_STOP_CEILING_C,
     LIVE_MUTATIONS,
     SIMULATION_LABEL,
+    ThermalSafetyError,
 )
 from .scenarios import ScenarioResult, TimeTo85Point
 from .telemetry import QbmTelemetryDataset
+
+_UTC_STAMP_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$", re.ASCII)
+
+
+def resolve_generated_utc(generated_utc: str | None = None) -> str:
+    """Resolve deterministic report timestamp from explicit value or ``SOURCE_DATE_EPOCH``.
+
+    Rejects malformed timestamps or invalid ``SOURCE_DATE_EPOCH`` values fail-closed.
+    """
+    if generated_utc is not None:
+        if not _UTC_STAMP_RE.fullmatch(generated_utc):
+            raise ThermalSafetyError(
+                f"generated_utc must match YYYY-MM-DDTHH:MM:SSZ, got {generated_utc!r}"
+            )
+        try:
+            dt.datetime.strptime(generated_utc, "%Y-%m-%dT%H:%M:%SZ")
+        except ValueError as exc:
+            raise ThermalSafetyError(
+                f"generated_utc is not a valid UTC timestamp: {generated_utc!r}"
+            ) from exc
+        return generated_utc
+
+    if "SOURCE_DATE_EPOCH" in os.environ:
+        env_epoch = os.environ["SOURCE_DATE_EPOCH"]
+        raw_epoch = env_epoch.strip()
+        if not (raw_epoch.isascii() and raw_epoch.isdigit()):
+            raise ThermalSafetyError(
+                f"SOURCE_DATE_EPOCH must be a non-negative integer, got {env_epoch!r}"
+            )
+        try:
+            parsed = dt.datetime.fromtimestamp(int(raw_epoch), tz=dt.UTC)
+        except (OverflowError, OSError, ValueError) as exc:
+            raise ThermalSafetyError(f"SOURCE_DATE_EPOCH out of range: {raw_epoch!r}") from exc
+        return parsed.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    return dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _esc(text: Any) -> str:
@@ -31,6 +70,8 @@ def build_json_report(
     calibration: FullCalibrationSuite,
     scenarios: tuple[ScenarioResult, ...],
     time_to_85: tuple[TimeTo85Point, ...],
+    *,
+    generated_utc: str | None = None,
 ) -> dict[str, Any]:
     """Assemble the complete strict-JSON engineering report."""
     p2 = calibration.two_node_params
@@ -61,7 +102,7 @@ def build_json_report(
 
     return {
         "schema": "boylenet.qbm1250.thermal_digital_twin_report.v1",
-        "generated_utc": dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "generated_utc": resolve_generated_utc(generated_utc),
         "simulation_provenance": SIMULATION_LABEL,
         "live_clearance_granted": False,
         "electrical_clearance_status": ELECTRICAL_CLEARANCE_STATUS,
@@ -491,9 +532,7 @@ def render_markdown_memo(
                 row_cells.append(
                     f"**`{pt.time_to_85c_s:.1f} s`** (`{pt.unmitigated_horizon_peak_c:.1f}°C`)"
                 )
-        lines.append(
-            f"| `{pw:.0f} W` | {' | '.join(row_cells)} | `{SIMULATION_LABEL}` |"
-        )
+        lines.append(f"| `{pw:.0f} W` | {' | '.join(row_cells)} | `{SIMULATION_LABEL}` |")
 
     lines.extend(
         [
@@ -564,9 +603,7 @@ def _svg_trajectory_chart(scenarios: tuple[ScenarioResult, ...]) -> str:
         ("ref_locked_5600_c16", "#a78bfa", "1.9", "2,3", "Ref Locked 5600 RPM | C=16"),
     ]
     curves = [
-        (by_id[sid], col, sw, dash, lbl)
-        for sid, col, sw, dash, lbl in selected
-        if sid in by_id
+        (by_id[sid], col, sw, dash, lbl) for sid, col, sw, dash, lbl in selected if sid in by_id
     ]
 
     t_max = 180.0
@@ -808,16 +845,11 @@ def _svg_time_to_85_chart(time_to_85: tuple[TimeTo85Point, ...]) -> str:
     for rpm_val, col, _ in rpm_styles:
         pts_list = sorted(by_rpm.get(rpm_val, []), key=lambda x: x.power_w)
         poly = " ".join(f"{sx(pt.power_w):.1f},{sy(pt.time_to_85c_s):.1f}" for pt in pts_list)
-        elems.append(
-            f'<polyline fill="none" stroke="{col}" stroke-width="2.5" points="{poly}"/>'
-        )
+        elems.append(f'<polyline fill="none" stroke="{col}" stroke-width="2.5" points="{poly}"/>')
         for pt in pts_list:
             cx, cy = sx(pt.power_w), sy(pt.time_to_85c_s)
             fill_c = col if pt.reaches_85c_within_horizon else "#0f172a"
-            if (
-                not pt.reaches_85c_within_horizon
-                and pt.t_die_steady_state_c >= HARD_STOP_CEILING_C
-            ):
+            if not pt.reaches_85c_within_horizon and pt.t_die_steady_state_c >= HARD_STOP_CEILING_C:
                 elems.append(
                     f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="6.2" fill="none" '
                     'stroke="#fbbf24" stroke-width="1.3" stroke-dasharray="2.5,2"/>'
@@ -941,8 +973,10 @@ def _svg_lono_parity_chart(calibration: FullCalibrationSuite) -> str:
     }
     for pr in calibration.two_node.lono_predictions:
         col = color_map.get(pr.sub_run, "#cbd5e1")
-        r = "5.0" if pr.sub_run == "Q74_trip_breach" else (
-            "4.2" if pr.sub_run.startswith("Q74_") else "3.1"
+        r = (
+            "5.0"
+            if pr.sub_run == "Q74_trip_breach"
+            else ("4.2" if pr.sub_run.startswith("Q74_") else "3.1")
         )
         op = "0.95" if pr.sub_run.startswith("Q74_") else "0.75"
         elems.append(
@@ -987,12 +1021,14 @@ def render_html_report(
     calibration: FullCalibrationSuite,
     scenarios: tuple[ScenarioResult, ...],
     time_to_85: tuple[TimeTo85Point, ...],
+    *,
+    generated_utc: str | None = None,
 ) -> str:
     """Render zero-network, pure-SVG standalone HTML report (`thermal_twin_report.html`)."""
     m1 = calibration.one_node.lono_overall_metrics
     m2 = calibration.two_node.lono_overall_metrics
     p2 = calibration.two_node_params
-    gen_utc = dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    gen_utc = resolve_generated_utc(generated_utc)
 
     pi_hw = m2.pi95_symmetric_halfwidth_c
     scenario_rows = []

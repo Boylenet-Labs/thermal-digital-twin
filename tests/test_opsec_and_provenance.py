@@ -85,9 +85,7 @@ _INTERNAL_IDENTIFIER_RES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("internal_rack_slot", re.compile(r"\bSlot\s+\d+\b")),
     (
         "ci_run_or_pr_ref",
-        re.compile(
-            r"runs?(?:[ _]?id)?\W{0,3}\d{8,}|\bPR\s*`?#\s*\d+|\bpull/\d+", re.IGNORECASE
-        ),
+        re.compile(r"runs?(?:[ _]?id)?\W{0,3}\d{8,}|\bPR\s*`?#\s*\d+|\bpull/\d+", re.IGNORECASE),
     ),
     ("campaign_name", re.compile(r"(?<![A-Za-z0-9])wave[-_]?\d", re.IGNORECASE)),
     ("review_comment_tag", re.compile(r"(?:Advisory|Blocker)\s*\d", re.IGNORECASE)),
@@ -547,8 +545,7 @@ def _write_synthetic_campaign(root: pathlib.Path) -> dict[str, str]:
     stamps = ("00:30:00", "01:00:00", "01:10:00", "01:30:00", *(f"05:{m}" for m in trip_stamps))
     (root / "power" / "power_telemetry.jsonl").write_text(
         "".join(
-            json.dumps({"timestamp_utc": f"2026-12-25T{t}Z", "hosts": watts}) + "\n"
-            for t in stamps
+            json.dumps({"timestamp_utc": f"2026-12-25T{t}Z", "hosts": watts}) + "\n" for t in stamps
         ),
         encoding="utf-8",
     )
