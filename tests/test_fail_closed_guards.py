@@ -23,7 +23,7 @@ from qbm_thermal_twin.model import (
     integrate_one_node_rk4,
     integrate_two_node_rk4,
 )
-from qbm_thermal_twin.reporting import resolve_generated_utc
+from qbm_thermal_twin.reporting import _UTC_STAMP_RE, resolve_generated_utc
 from qbm_thermal_twin.safety import (
     HARD_STOP_CEILING_C,
     ThermalSafetyError,
@@ -33,7 +33,12 @@ from qbm_thermal_twin.safety import (
     require_rpm,
 )
 from qbm_thermal_twin.scenarios import AutoEcFanCurve, PredictiveHysteresisGate
-from qbm_thermal_twin.telemetry import BUNDLED_SNAPSHOT_PATH, QbmTelemetryDataset
+from qbm_thermal_twin.telemetry import (
+    BUNDLED_SNAPSHOT_PATH,
+    QbmTelemetryDataset,
+    extract_real_telemetry_from_disk,
+    load_bundled_telemetry,
+)
 
 
 @pytest.mark.parametrize("bad_rpm", [0.0, -1.0, -1680.0, math.nan, math.inf, -math.inf, True])
@@ -349,3 +354,106 @@ def test_deterministic_generated_utc_and_source_date_epoch_parity(
     assert html_a == html_b
     assert json.loads(json_a)["generated_utc"] == stamp
     assert f"Generated UTC: <code>{stamp}</code>" in html_a
+
+
+@pytest.mark.parametrize("field", ["source_provenance", "q74_trip_summary"])
+@pytest.mark.parametrize("bad_val", [math.nan, math.inf, -math.inf])
+def test_telemetry_metadata_rejects_nested_nonfinite_floats(field: str, bad_val: float) -> None:
+    base = json.loads(BUNDLED_SNAPSHOT_PATH.read_text(encoding="utf-8"))
+    # Positive control: unmodified snapshot metadata passes cleanly.
+    ok_ds = QbmTelemetryDataset.from_dict(base)
+    assert ok_ds.source_provenance["q74_recontainment"]["bytes"] == 488
+    assert ok_ds.q74_trip_summary["valid_inlet_proxy_052159z_c"] == 24.67
+
+    nested_dict = copy.deepcopy(base)
+    nested_dict[field]["nested"] = {"deep": bad_val}
+    with pytest.raises(ThermalSafetyError, match="finite"):
+        QbmTelemetryDataset.from_dict(nested_dict)
+
+    nested_list = copy.deepcopy(base)
+    nested_list[field]["nested_list"] = [1.0, {"x": [bad_val]}]
+    with pytest.raises(ThermalSafetyError, match="finite"):
+        QbmTelemetryDataset.from_dict(nested_list)
+
+
+def test_telemetry_trip_summary_rejects_nan_metric_used_by_memo() -> None:
+    base = json.loads(BUNDLED_SNAPSHOT_PATH.read_text(encoding="utf-8"))
+    base["q74_trip_summary"]["qbm8_pkg_sum_052149z_w"] = math.nan
+    with pytest.raises(ThermalSafetyError, match="finite"):
+        QbmTelemetryDataset.from_dict(base)
+
+
+@pytest.mark.parametrize("field", ["source_provenance", "q74_trip_summary"])
+@pytest.mark.parametrize("bad_key", [1, None, ("a",), True])
+def test_telemetry_metadata_rejects_non_str_mapping_keys(field: str, bad_key: object) -> None:
+    base = json.loads(BUNDLED_SNAPSHOT_PATH.read_text(encoding="utf-8"))
+
+    top_level = copy.deepcopy(base)
+    top_level[field][bad_key] = "value"
+    with pytest.raises(ThermalSafetyError, match="str"):
+        QbmTelemetryDataset.from_dict(top_level)
+
+    nested = copy.deepcopy(base)
+    nested[field]["nested"] = [{bad_key: "value"}]
+    with pytest.raises(ThermalSafetyError, match="str"):
+        QbmTelemetryDataset.from_dict(nested)
+
+
+@pytest.mark.parametrize("field", ["source_provenance", "q74_trip_summary"])
+@pytest.mark.parametrize("bad_container", [(1, 2), {1, 2}])
+def test_telemetry_metadata_rejects_non_json_containers(field: str, bad_container: object) -> None:
+    base = json.loads(BUNDLED_SNAPSHOT_PATH.read_text(encoding="utf-8"))
+    base[field]["invalid"] = bad_container
+    with pytest.raises(ThermalSafetyError, match="JSON-compatible"):
+        QbmTelemetryDataset.from_dict(base)
+
+
+@pytest.mark.parametrize("bad_const", ["NaN", "Infinity", "-Infinity"])
+def test_load_bundled_telemetry_rejects_nonfinite_json_constants(
+    tmp_path: pathlib.Path, bad_const: str
+) -> None:
+    base = json.loads(BUNDLED_SNAPSHOT_PATH.read_text(encoding="utf-8"))
+    base["q74_trip_summary"]["nested_probe"] = "__NONFINITE_CONST__"
+    bad_path = tmp_path / f"snapshot_{bad_const}.json"
+    bad_path.write_text(
+        json.dumps(base).replace('"__NONFINITE_CONST__"', bad_const),
+        encoding="utf-8",
+    )
+    with pytest.raises(ThermalSafetyError, match="Non-finite JSON constant"):
+        load_bundled_telemetry(bad_path)
+
+    # Also verify raw receipt JSON loading fails closed on non-finite constants.
+    receipts_dir = tmp_path / f"receipts_{bad_const}"
+    first_receipt = receipts_dir / "thermal_trip" / "THERMAL_RECONTAINMENT_RECEIPT.json"
+    first_receipt.parent.mkdir(parents=True)
+    first_receipt.write_text(f'{{"kill_internal_s": {bad_const}}}\n', encoding="utf-8")
+    with pytest.raises(ThermalSafetyError, match="Non-finite JSON constant"):
+        extract_real_telemetry_from_disk(
+            receipts_dir=receipts_dir,
+            power_dir=tmp_path / "power",
+            envelope_json=tmp_path / "envelope.json",
+        )
+
+
+def test_unicode_digits_rejected_in_source_date_epoch_and_utc_stamp_regex(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Positive control: valid ASCII epoch "0" and UTC stamp still pass cleanly.
+    monkeypatch.setenv("SOURCE_DATE_EPOCH", "0")
+    assert resolve_generated_utc() == "1970-01-01T00:00:00Z"
+    assert resolve_generated_utc("1970-01-01T00:00:00Z") == "1970-01-01T00:00:00Z"
+    assert _UTC_STAMP_RE.fullmatch("2026-12-25T12:34:56Z") is not None
+
+    for bad_epoch in ("\u0660", "\u0662", "\u0660\u0661", "\u00b2", "\uff10", "123\u0660"):
+        monkeypatch.setenv("SOURCE_DATE_EPOCH", bad_epoch)
+        with pytest.raises(ThermalSafetyError, match="SOURCE_DATE_EPOCH"):
+            resolve_generated_utc()
+
+    for bad_stamp in (
+        "\u0662\u0660\u0662\u0666-12-25T12:34:56Z",
+        "2026-12-25T12:34:5\u0660Z",
+        "\uff12\uff10\uff12\uff16-12-25T12:34:56Z",
+    ):
+        assert _UTC_STAMP_RE.fullmatch(bad_stamp) is None
+        with pytest.raises(ThermalSafetyError, match="generated_utc"):
+            resolve_generated_utc(bad_stamp)

@@ -11,11 +11,12 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import json
+import math
 import pathlib
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass
-from typing import Any
+from typing import Any, NoReturn
 
 from .safety import (
     HARD_STOP_CEILING_C,
@@ -182,6 +183,40 @@ def _require_no_raw_identifiers(
     survivors = [raw for raw in host_aliases if raw.lower() not in public and raw.lower() in dumped]
     if survivors:
         raise ThermalSafetyError(f"Raw identifier(s) survived pseudonymization: {survivors}")
+
+
+def _reject_nonfinite_json_constant(token: str) -> NoReturn:
+    """Fail-closed ``json.loads(parse_constant=...)`` hook rejecting NaN/Infinity tokens."""
+    raise ThermalSafetyError(f"Non-finite JSON constant is forbidden: {token!r}")
+
+
+def _validate_json_value(obj: object, name: str) -> Any:
+    """Recursively validate JSON-compatible values and reject non-finite floats / non-str keys."""
+    if obj is None or isinstance(obj, (bool, str, int)):
+        return obj
+    if isinstance(obj, float):
+        if not math.isfinite(obj):
+            raise ThermalSafetyError(f"{name} must be finite, got {obj!r}")
+        return obj
+    if isinstance(obj, list):
+        return [_validate_json_value(item, f"{name}[{idx}]") for idx, item in enumerate(obj)]
+    if isinstance(obj, dict):
+        return _validate_json_map(obj, name)
+    raise ThermalSafetyError(
+        f"{name} must contain only JSON-compatible values, got {type(obj).__name__}"
+    )
+
+
+def _validate_json_map(obj: object, name: str) -> dict[str, Any]:
+    """Validate that ``obj`` is a JSON object with ``str`` keys and finite nested values."""
+    if not isinstance(obj, dict):
+        raise ThermalSafetyError(f"{name} must be a JSON object")
+    out: dict[str, Any] = {}
+    for k, v in obj.items():
+        if not isinstance(k, str):
+            raise ThermalSafetyError(f"{name} mapping keys must be str, got {type(k).__name__}")
+        out[k] = _validate_json_value(v, f"{name}[{k!r}]")
+    return out
 
 
 def parse_utc_ts(ts_utc: str) -> float:
@@ -747,8 +782,8 @@ class QbmTelemetryDataset:
         return cls(
             schema=_req_str(root["schema"], "schema"),
             extracted_utc=_req_str(root["extracted_utc"], "extracted_utc"),
-            source_provenance=dict(_req_map(root["source_provenance"], "source_provenance")),
-            q74_trip_summary=dict(_req_map(root["q74_trip_summary"], "q74_trip_summary")),
+            source_provenance=_validate_json_map(root["source_provenance"], "source_provenance"),
+            q74_trip_summary=_validate_json_map(root["q74_trip_summary"], "q74_trip_summary"),
             q74_trip_hosts=tuple(
                 _load_trip_host(x, i)
                 for i, x in enumerate(_req_list(root["q74_trip_hosts"], "q74_trip_hosts"))
@@ -891,7 +926,12 @@ def extract_real_telemetry_from_disk(
     provenance_files: dict[str, Any] = {}
     docs: dict[str, Any] = {}
     for key, p in receipt_paths.items():
-        docs[key] = pseudonymize(json.loads(p.read_text(encoding="utf-8")))
+        docs[key] = pseudonymize(
+            json.loads(
+                p.read_text(encoding="utf-8"),
+                parse_constant=_reject_nonfinite_json_constant,
+            )
+        )
         provenance_files[key] = {
             "path": p.name,
             "sha256": _sha256_file(p),
@@ -956,7 +996,7 @@ def extract_real_telemetry_from_disk(
             for line in fh:
                 if '"2026-12-25T0' not in line:
                     continue
-                rec = json.loads(line)
+                rec = json.loads(line, parse_constant=_reject_nonfinite_json_constant)
                 ts = rec["timestamp_utc"]
                 if "2026-12-25T00:20:00Z" <= ts <= "2026-12-25T05:30:00Z":
                     hosts = pseudonymize(rec.get("hosts", {}))
@@ -1386,5 +1426,8 @@ def load_bundled_telemetry(
     path: pathlib.Path = BUNDLED_SNAPSHOT_PATH,
 ) -> QbmTelemetryDataset:
     """Load the hermetic bundled real-telemetry snapshot from disk."""
-    doc = json.loads(path.read_text(encoding="utf-8"))
+    doc = json.loads(
+        path.read_text(encoding="utf-8"),
+        parse_constant=_reject_nonfinite_json_constant,
+    )
     return QbmTelemetryDataset.from_dict(doc)

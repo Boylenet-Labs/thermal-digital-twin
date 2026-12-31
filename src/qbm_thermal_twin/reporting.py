@@ -24,7 +24,7 @@ from .safety import (
 from .scenarios import ScenarioResult, TimeTo85Point
 from .telemetry import QbmTelemetryDataset
 
-_UTC_STAMP_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+_UTC_STAMP_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$", re.ASCII)
 
 
 def resolve_generated_utc(generated_utc: str | None = None) -> str:
@@ -48,7 +48,7 @@ def resolve_generated_utc(generated_utc: str | None = None) -> str:
     if "SOURCE_DATE_EPOCH" in os.environ:
         env_epoch = os.environ["SOURCE_DATE_EPOCH"]
         raw_epoch = env_epoch.strip()
-        if not raw_epoch.isdigit():
+        if not (raw_epoch.isascii() and raw_epoch.isdigit()):
             raise ThermalSafetyError(
                 f"SOURCE_DATE_EPOCH must be a non-negative integer, got {env_epoch!r}"
             )
